@@ -84,4 +84,20 @@ describe("Task Picker", () => {
     expect(result.skippedReasons).toContainEqual({ taskId: "T-3", reason: "OPEN_PR_CONFLICT" });
     expect(result.skippedReasons).toContainEqual({ taskId: "T-4", reason: "OPEN_PR_CONFLICT" });
   });
+
+  it("orders string priorities (urgent > high > normal > low) and matches taskId dependencies", () => {
+    const result = pickNextTask({
+      project: { id: "p1", isActive: true },
+      tasks: [
+        { id: "mongo-1", taskId: "T-1", status: "done", priority: "low" },
+        { id: "mongo-2", taskId: "T-2", status: "todo", priority: "low", dependsOn: ["T-1"] },
+        { id: "mongo-3", taskId: "T-3", status: "todo", priority: "normal", dependsOn: ["T-1"] },
+        { id: "mongo-4", taskId: "T-4", status: "todo", priority: "urgent", dependsOn: ["T-1"] },
+        { id: "mongo-5", taskId: "T-5", status: "todo", priority: "high", dependsOn: ["T-2"] },
+      ],
+    });
+    expect(result.selectedTask?.taskId).toBe("T-4");
+    expect(result.eligibleTasks.map((t) => t.taskId)).toEqual(["T-4", "T-3", "T-2"]);
+    expect(result.skippedReasons).toContainEqual({ taskId: "T-5", reason: "BLOCKED_BY_DEPENDENCY" });
+  });
 });

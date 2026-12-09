@@ -11,7 +11,34 @@ export function normalizeTaskStatus(status) {
 }
 
 function getTaskId(task) {
-  return String(task?.id ?? task?._id ?? task?.taskId ?? "");
+  return String(task?.taskId ?? task?.id ?? task?._id ?? "");
+}
+
+const STRING_PRIORITY_RANK = {
+  critical: 0,
+  p0: 0,
+  urgent: 1,
+  highest: 1,
+  high: 2,
+  p1: 2,
+  normal: 3,
+  medium: 3,
+  p2: 3,
+  low: 4,
+  p3: 4,
+  lowest: 5,
+  p4: 5,
+};
+
+function numericPriority(priority) {
+  if (typeof priority === "number" && Number.isFinite(priority)) return priority;
+  if (typeof priority === "string") {
+    const key = priority.trim().toLowerCase();
+    if (STRING_PRIORITY_RANK[key] !== undefined) return STRING_PRIORITY_RANK[key];
+    const parsed = Number(key);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return Number.MAX_SAFE_INTEGER;
 }
 
 function getDependencyIds(task) {
@@ -136,8 +163,11 @@ export function pickNextTask({
 
   const taskById = new Map();
   for (const task of tasks) {
-    const id = getTaskId(task);
-    if (id) taskById.set(id, task);
+    const primaryId = getTaskId(task);
+    if (primaryId) taskById.set(primaryId, task);
+    if (task?.id) taskById.set(String(task.id), task);
+    if (task?._id) taskById.set(String(task._id), task);
+    if (task?.taskId) taskById.set(String(task.taskId), task);
   }
 
   const { cyclicIds, cycles } = detectDependencyCycles(taskById);
@@ -186,14 +216,18 @@ export function pickNextTask({
       Boolean(task.hasOpenPr) ||
       Boolean(task.openPr) ||
       (Boolean(task.prUrl) && String(task.prStatus || "open").toLowerCase() === "open") ||
-      openPrTaskIds.has(taskId);
+      openPrTaskIds.has(taskId) ||
+      (task.id ? openPrTaskIds.has(String(task.id)) : false);
     if (hasOpenPr) {
       skippedReasons.push({ taskId, reason: "OPEN_PR_CONFLICT" });
       continue;
     }
 
     const hasActiveRun =
-      Boolean(task.activeRunId) || Boolean(task.hasActiveRun) || activeRunTaskIds.has(taskId);
+      Boolean(task.activeRunId) ||
+      Boolean(task.hasActiveRun) ||
+      activeRunTaskIds.has(taskId) ||
+      (task.id ? activeRunTaskIds.has(String(task.id)) : false);
     if (hasActiveRun) {
       skippedReasons.push({ taskId, reason: "ACTIVE_RUN_CONFLICT" });
       continue;
@@ -222,8 +256,8 @@ export function pickNextTask({
   }
 
   eligibleTasks.sort((a, b) => {
-    const pa = typeof a.priority === "number" && Number.isFinite(a.priority) ? a.priority : Number.MAX_SAFE_INTEGER;
-    const pb = typeof b.priority === "number" && Number.isFinite(b.priority) ? b.priority : Number.MAX_SAFE_INTEGER;
+    const pa = numericPriority(a.priority);
+    const pb = numericPriority(b.priority);
     if (pa !== pb) return pa - pb;
 
     const ca = a.createdAt ? Date.parse(a.createdAt) : 0;
@@ -299,7 +333,9 @@ export async function pickTaskForRun({ run = {}, project = {}, backendClient, de
   });
 
   if (run.taskId) {
-    const target = result.eligibleTasks.find((t) => getTaskId(t) === String(run.taskId));
+    const target = result.eligibleTasks.find(
+      (t) => getTaskId(t) === String(run.taskId) || String(t.id ?? t._id ?? "") === String(run.taskId),
+    );
     if (!target) {
       const reason =
         result.skippedReasons.find((r) => r.taskId === String(run.taskId))?.reason || "NOT_FOUND_OR_INELIGIBLE";

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -58,6 +59,7 @@ const operationSchema = z.discriminatedUnion("action", [
     action: z.literal("replace"),
     path: z.string().min(1),
     content: z.string(),
+    expectedHash: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   }),
   z.object({
     action: z.literal("edit"),
@@ -146,6 +148,20 @@ export function validateTargetPath(rawPath, options = {}) {
 
   if (!options.allowLockfileChanges && LOCKFILE_NAMES.has(baseName)) {
     throw new WorkerError(ErrorCodes.INVALID_PATCH, `Lockfile modification is forbidden unless explicitly allowed: "${cleanRel}"`);
+  }
+
+  if (Array.isArray(options.forbiddenPaths) && options.forbiddenPaths.length > 0) {
+    for (const pattern of options.forbiddenPaths) {
+      const normalizedPattern = String(pattern || "")
+        .trim()
+        .replace(/\\/g, "/")
+        .replace(/^\.\//, "")
+        .replace(/\/+$/, "");
+      if (!normalizedPattern) continue;
+      if (cleanRel === normalizedPattern || cleanRel.startsWith(`${normalizedPattern}/`)) {
+        throw new WorkerError(ErrorCodes.INVALID_PATCH, `Modification of project-forbidden path is blocked: "${cleanRel}"`);
+      }
+    }
   }
 
   return cleanRel;
@@ -331,9 +347,9 @@ export async function parsePatchOperations(patchInput, existingReader) {
     throw new WorkerError(ErrorCodes.INVALID_PATCH, "Patch payload is empty");
   }
 
-  // Validate against @autodev/contracts/patch.schema when patch+summary object is supplied
-  if (typeof patchInput === "object" && typeof patchInput.patch === "string" && typeof patchInput.summary === "string") {
-    const check = patchSchema.safeParse({ patch: patchInput.patch, summary: patchInput.summary });
+  // Validate against @autodev/contracts/patch.schema when { operations, summary } shape is supplied
+  if (typeof patchInput === "object" && Array.isArray(patchInput.operations) && typeof patchInput.summary === "string") {
+    const check = patchSchema.safeParse({ operations: patchInput.operations, summary: patchInput.summary });
     if (!check.success) {
       throw new WorkerError(ErrorCodes.INVALID_PATCH, `Patch failed schema validation: ${check.error.message}`, {
         details: { issues: check.error.issues },
@@ -457,9 +473,10 @@ export async function validateAndPreparePatch({
   maxChangedFiles = 15,
   maxChangedLines = 1000,
   allowLockfileChanges = false,
+  forbiddenPaths = [],
 }) {
   const safeReader = async (rawRelPath) => {
-    const cleanRel = validateTargetPath(rawRelPath, { allowLockfileChanges });
+    const cleanRel = validateTargetPath(rawRelPath, { allowLockfileChanges, forbiddenPaths });
     const fullPath = await resolveSafeWorkspaceFile(workspaceDir, cleanRel);
     try {
       const buf = await fs.readFile(fullPath);
@@ -478,7 +495,7 @@ export async function validateAndPreparePatch({
   const virtualFiles = new Map(); // relPath -> { fullPath, existed, originalContent, currentContent, action }
 
   for (const op of operations) {
-    const cleanRel = validateTargetPath(op.path, { allowLockfileChanges });
+    const cleanRel = validateTargetPath(op.path, { allowLockfileChanges, forbiddenPaths });
     const fullPath = await resolveSafeWorkspaceFile(workspaceDir, cleanRel);
 
     let entry = virtualFiles.get(cleanRel);
@@ -523,6 +540,16 @@ export async function validateAndPreparePatch({
     } else if (op.action === "replace") {
       if (entry.currentContent === null) {
         throw new WorkerError(ErrorCodes.INVALID_PATCH, `Cannot replace non-existent file "${cleanRel}"`);
+      }
+      if (op.expectedHash) {
+        const actualHash = createHash("sha256").update(entry.currentContent, "utf8").digest("hex");
+        if (actualHash.toLowerCase() !== op.expectedHash.toLowerCase()) {
+          throw new WorkerError(
+            ErrorCodes.INVALID_PATCH,
+            `Hash mismatch in replace for "${cleanRel}": expected ${op.expectedHash}, got ${actualHash}`,
+            { details: { path: cleanRel, expectedHash: op.expectedHash, actualHash } },
+          );
+        }
       }
       if (op.content.includes("\0")) {
         throw new WorkerError(ErrorCodes.INVALID_PATCH, `Binary content rejected in replace for "${cleanRel}"`);

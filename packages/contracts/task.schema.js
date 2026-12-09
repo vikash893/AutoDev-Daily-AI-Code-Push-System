@@ -10,7 +10,7 @@ export const taskSchema = z.object({
   priority: z.enum(["low", "normal", "high", "urgent"]).default("normal"),
   dependsOn: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
   filesHint: z.array(z.string().trim().min(1).max(500)).max(100).default([]),
-  status: z.enum(["backlog", "todo", "in_progress", "done"]).default("backlog"),
+  status: z.enum(["backlog", "todo", "in_progress", "in_review", "needs_human", "done"]).default("backlog"),
   attempts: z.number().int().min(0).default(0),
   prNumber: z.number().int().positive().optional(),
   prUrl: z.union([z.literal(""), z.string().url()]).default(""),

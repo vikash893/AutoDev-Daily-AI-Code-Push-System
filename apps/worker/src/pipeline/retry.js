@@ -45,7 +45,8 @@ export async function executeWithRetry({
   generatePatchFn = generatePatch,
   verifyFn = runVerificationChecks,
 }) {
-  const maxRetries = Math.min(Math.max(0, Number(config.patch.maxRetries ?? 2)), 2);
+  const projectMaxRetries = typeof project?.maxRetries === "number" ? project.maxRetries : config.patch.maxRetries;
+  const maxRetries = Math.min(Math.max(0, Number(projectMaxRetries ?? 2)), 2);
   let currentPatch = initialPatch;
   let currentApplied = initialAppliedPatch;
   let retriesUsed = 0;
@@ -159,6 +160,7 @@ export async function executeWithRetry({
         errorOutput: sanitizedErrorOutput,
         attempt: nextAttempt,
         maxTokens: config.ai.maxTokens,
+        model: project.model,
         logger,
       });
 
@@ -170,9 +172,10 @@ export async function executeWithRetry({
       const prepared = await validateAndPreparePatch({
         workspaceDir,
         patchInput: nextPatch,
-        maxChangedFiles: config.patch.maxChangedFiles,
-        maxChangedLines: config.patch.maxChangedLines,
+        maxChangedFiles: project.maxFiles ?? config.patch.maxChangedFiles,
+        maxChangedLines: project.maxLines ?? config.patch.maxChangedLines,
         allowLockfileChanges: config.patch.allowLockfileChanges,
+        forbiddenPaths: project.forbiddenPaths || [],
       });
 
       const applied = await applyPreparedPatch({ prepared, git, logger });
@@ -208,6 +211,8 @@ export async function executeWithRetry({
         await markNeedsHuman({
           runId,
           task,
+          project,
+          run,
           backendClient,
           attemptLogs: [
             ...attemptLogs,
@@ -228,6 +233,8 @@ export async function executeWithRetry({
   await markNeedsHuman({
     runId,
     task,
+    project,
+    run,
     backendClient,
     attemptLogs,
     logger,
@@ -248,7 +255,7 @@ export async function executeWithRetry({
   );
 }
 
-async function markNeedsHuman({ runId, task, backendClient, attemptLogs, logger }) {
+async function markNeedsHuman({ runId, task, project, run, backendClient, attemptLogs, logger }) {
   const taskId = task?.id || task?._id || task?.taskId;
   const redactedLogs = attemptLogs.map((entry) => ({
     ...entry,
@@ -259,6 +266,7 @@ async function markNeedsHuman({ runId, task, backendClient, attemptLogs, logger 
     try {
       await backendClient.updateRunStatus(runId, {
         status: RunStatuses.NEEDS_HUMAN,
+        errorMessage: redactedLogs[redactedLogs.length - 1]?.errorOutput || "Verification exhausted retries",
         failureLogs: redactedLogs,
       });
     } catch (err) {
@@ -270,6 +278,7 @@ async function markNeedsHuman({ runId, task, backendClient, attemptLogs, logger 
     try {
       await backendClient.updateTaskStatus(taskId, {
         status: TaskStatuses.NEEDS_HUMAN,
+        projectId: project?.id || run?.projectId,
         runId,
       });
     } catch (err) {

@@ -8,10 +8,12 @@ import {
   createProjectRun,
   getRun,
   listProjectRuns,
+  listUserRuns,
   streamRun,
 } from "../controllers/run.controller.js";
 
 export const runRoutes = Router();
+runRoutes.get("/runs", authenticate, asyncHandler(listUserRuns));
 runRoutes.post("/projects/:id/runs", authenticate, validate(runCreateSchema), asyncHandler(createProjectRun));
 runRoutes.get("/projects/:id/runs", authenticate, asyncHandler(listProjectRuns));
 runRoutes.get("/runs/:runId", authenticate, asyncHandler(getRun));

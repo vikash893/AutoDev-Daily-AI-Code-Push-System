@@ -11,6 +11,7 @@ const requestSchema = z.object({
     z.object({
       path: z.string().min(1),
       content: z.string(),
+      sha256: z.string().optional(),
       truncated: z.boolean().optional(),
     }),
   ),
@@ -18,12 +19,14 @@ const requestSchema = z.object({
   errorOutput: z.union([z.string(), z.null()]).default(null),
   attempt: z.number().int().min(0),
   maxTokens: z.number().int().positive(),
+  model: z.string().optional(),
 });
 
 const patchOperationSchema = z.object({
   action: z.enum(["create", "replace", "edit"]),
   path: z.string().min(1),
   content: z.string().optional(),
+  expectedHash: z.string().optional(),
   search: z.string().optional(),
   replace: z.string().optional(),
 });
@@ -64,9 +67,9 @@ export function validateAiPatchResponse(rawResponse) {
     ? rawResponse.data
     : rawResponse;
 
-  // Validate against shared @autodev/contracts/patch.schema when patch+summary shape is returned
-  if (data && typeof data === "object" && typeof data.patch === "string" && typeof data.summary === "string") {
-    const sharedCheck = patchSchema.safeParse({ patch: data.patch, summary: data.summary });
+  // Validate against shared @autodev/contracts/patch.schema when { operations, summary } shape is returned
+  if (data && typeof data === "object" && Array.isArray(data.operations) && typeof data.summary === "string") {
+    const sharedCheck = patchSchema.safeParse({ operations: data.operations, summary: data.summary });
     if (!sharedCheck.success) {
       throw new WorkerError(
         ErrorCodes.INVALID_PATCH,
@@ -122,6 +125,7 @@ export async function generatePatch({
   errorOutput = null,
   attempt = 0,
   maxTokens = 8000,
+  model,
   logger,
 }) {
   if (!backendClient) {
@@ -138,6 +142,7 @@ export async function generatePatch({
     errorOutput,
     attempt,
     maxTokens,
+    ...(model ? { model } : {}),
   });
 
   if (!payloadCheck.success) {

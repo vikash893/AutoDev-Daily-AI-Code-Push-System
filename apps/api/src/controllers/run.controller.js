@@ -12,6 +12,20 @@ export async function createProjectRun(request, response) {
   response.status(202).json({ run: await createRun(project, request.validated) });
 }
 
+export async function listUserRuns(request, response) {
+  const projects = await Project.find({ ownerId: request.user.id }).select("_id projectName").lean();
+  const projectMap = new Map(projects.map((p) => [String(p._id), p.projectName]));
+  const projectIds = projects.map((p) => p._id);
+  const runs = await Run.find({ projectId: { $in: projectIds } }).sort({ createdAt: -1 }).limit(100);
+  response.json({
+    runs: runs.map((run) => {
+      const json = publicRun(run);
+      json.projectName = projectMap.get(String(json.projectId)) || "";
+      return json;
+    }),
+  });
+}
+
 export async function listProjectRuns(request, response) {
   await ownedProject(request.params.id, request.user.id);
   const runs = await Run.find({ projectId: request.params.id }).sort({ createdAt: -1 }).limit(100);
@@ -57,7 +71,7 @@ export async function streamRun(request, response) {
         response.write(`id: ${log.id}\nevent: log\ndata: ${JSON.stringify(publicLog(log))}\n\n`);
       }
       const run = await Run.findById(runId).select("status");
-      if (run && ["succeeded", "failed", "cancelled"].includes(run.status)) {
+      if (run && ["succeeded", "failed", "needs_human", "cancelled"].includes(run.status)) {
         response.write(`event: status\ndata: ${JSON.stringify({ status: run.status })}\n\n`);
         clearInterval(interval);
         response.end();

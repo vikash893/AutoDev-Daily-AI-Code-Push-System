@@ -51,5 +51,15 @@ describe("Context Builder", () => {
     expect(ctx.estimatedTokens).toBeLessThanOrEqual(750);
     expect(ctx.dependencies.dependencies).toEqual({ zod: "^4.0.0" });
     expect(ctx.conventions).toContain("ES Modules");
+    const authEntry = ctx.contextFiles.find((f) => f.path === "src/auth.js");
+    expect(authEntry?.sha256).toMatch(/^[a-f0-9]{64}$/);
+
+    const withFilesHint = await buildRepositoryContext({
+      workspaceDir: tmpDir,
+      task: { title: "Check", description: "Check", filesHint: ["src/auth.js"] },
+      maxFiles: 2,
+      tokenBudget: 700,
+    });
+    expect(withFilesHint.selectedPaths).toContain("src/auth.js");
   });
 });

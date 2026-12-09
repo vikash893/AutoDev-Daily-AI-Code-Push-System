@@ -8,6 +8,7 @@ import { projectRoutes } from "./routes/project.routes.js";
 import { taskRoutes } from "./routes/task.routes.js";
 import { runRoutes } from "./routes/run.routes.js";
 import { adminRoutes } from "./routes/admin.routes.js";
+import { internalRoutes } from "./routes/internal.routes.js";
 import { webhookRoutes } from "./routes/webhook.routes.js";
 import { errorHandler, notFound } from "./middleware/error.middleware.js";
 
@@ -47,6 +48,7 @@ app.use("/api/v1/projects", projectRoutes);
 app.use("/api/v1/projects", taskRoutes);
 app.use("/api/v1", runRoutes);
 app.use("/api/v1/admin", adminRoutes);
+app.use("/api/v1/internal", internalRoutes);
 app.use(notFound);
 app.use(errorHandler);
 

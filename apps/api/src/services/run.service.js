@@ -53,7 +53,7 @@ export async function createRun(project, { taskId, trigger }) {
 }
 
 export async function cancelRun(run) {
-  if (["succeeded", "failed", "cancelled"].includes(run.status)) {
+  if (["succeeded", "failed", "needs_human", "cancelled"].includes(run.status)) {
     throw new HttpError(409, "Run is already complete");
   }
   const queue = getRunQueue();
@@ -72,15 +72,18 @@ export async function cancelRun(run) {
 }
 
 export async function adminStats() {
-  const [users, projects, tasks, runs, activeRuns, failedRuns] = await Promise.all([
+  const [users, projects, tasks, runs, activeRuns, succeededRuns, failedRuns, costAgg] = await Promise.all([
     User.countDocuments(),
     Project.countDocuments(),
     Task.countDocuments(),
     Run.countDocuments(),
     Run.countDocuments({ status: { $in: ["queued", "running"] } }),
+    Run.countDocuments({ status: "succeeded" }),
     Run.countDocuments({ status: "failed" }),
+    Run.aggregate([{ $group: { _id: null, total: { $sum: "$costPaise" } } }]),
   ]);
-  return { users, projects, tasks, runs, activeRuns, failedRuns };
+  const totalCostPaise = costAgg?.[0]?.total || 0;
+  return { users, projects, tasks, runs, activeRuns, succeededRuns, failedRuns, totalCostPaise };
 }
 
 export async function globalLimits() {

@@ -9,7 +9,7 @@ const taskSchema = new mongoose.Schema({
   priority: { type: String, enum: ["low", "normal", "high", "urgent"], default: "normal" },
   dependsOn: { type: [String], default: [] },
   filesHint: { type: [String], default: [] },
-  status: { type: String, enum: ["backlog", "todo", "in_progress", "done"], default: "backlog" },
+  status: { type: String, enum: ["backlog", "todo", "in_progress", "in_review", "needs_human", "done"], default: "backlog" },
   attempts: { type: Number, min: 0, default: 0 },
   prNumber: { type: Number, min: 1 },
   prUrl: { type: String, default: "" },

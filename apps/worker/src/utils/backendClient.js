@@ -80,6 +80,9 @@ export class BackendClient {
 
     if (this.internalSecret) {
       headers[this.authHeader] = this.internalSecret;
+      if (!headers.Authorization && !headers.authorization) {
+        headers.Authorization = `Bearer ${this.internalSecret}`;
+      }
     }
 
     let response;

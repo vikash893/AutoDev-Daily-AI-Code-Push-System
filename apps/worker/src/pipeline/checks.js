@@ -25,7 +25,12 @@ export async function resolveVerificationPlan({ workspaceDir, project = {}, run 
     pkg = null;
   }
 
-  const configured = run.checks || project.checks || project.commands || {};
+  const configured = run.checks || project.checks || project.commands || {
+    ...(project.installCommand ? { install: project.installCommand } : {}),
+    ...(project.lintCommand ? { lint: project.lintCommand } : {}),
+    ...(project.testCommand ? { test: project.testCommand } : {}),
+    ...(project.buildCommand ? { build: project.buildCommand } : {}),
+  };
   const scripts = pkg?.scripts || {};
   const hasLockfile = await fileExists(path.join(workspaceDir, "package-lock.json"));
   const hasDependencies =

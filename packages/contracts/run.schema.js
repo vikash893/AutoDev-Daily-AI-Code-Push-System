@@ -5,7 +5,7 @@ export const runSchema = z.object({
   projectId: z.string().min(1),
   taskId: z.string().min(1),
   trigger: z.enum(["manual", "schedule", "retry"]).default("manual"),
-  status: z.enum(["queued", "running", "succeeded", "failed", "cancelled"]),
+  status: z.enum(["queued", "running", "succeeded", "failed", "needs_human", "cancelled"]),
   startedAt: z.string().datetime().optional(),
   completedAt: z.string().datetime().optional(),
   duration: z.number().min(0).optional(),

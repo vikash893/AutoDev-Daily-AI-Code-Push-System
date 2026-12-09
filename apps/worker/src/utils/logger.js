@@ -75,9 +75,11 @@ export class WorkerLogger {
    * @param {Record<string, unknown>} [params.metadata={}]
    */
   async emitEvent({ runId, step, status, message, duration = null, metadata = {} }) {
+    const logLevel = status === "FAILED" ? "error" : "info";
     const event = {
       runId,
       step,
+      level: logLevel,
       status,
       message: String(this.redact(message)),
       timestamp: new Date().toISOString(),
@@ -87,7 +89,6 @@ export class WorkerLogger {
 
     this.events.push(event);
 
-    const logLevel = status === "FAILED" ? "error" : "info";
     if (this.shouldLog(logLevel)) {
       this.writeFn(JSON.stringify({ level: logLevel, ...event }));
     }

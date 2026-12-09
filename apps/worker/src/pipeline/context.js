@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { scanTextForSecrets } from "../safety/secretScan.js";
@@ -133,7 +134,12 @@ export function extractKeywords(task = {}) {
  */
 export function extractFileHints(task = {}) {
   const hints = new Set();
-  const explicit = [...(task.fileHints || []), ...(task.files || []), ...(task.targetFiles || [])];
+  const explicit = [
+    ...(task.filesHint || []),
+    ...(task.fileHints || []),
+    ...(task.files || []),
+    ...(task.targetFiles || []),
+  ];
   for (const item of explicit) {
     if (typeof item === "string" && item.trim()) {
       hints.add(item.trim().replace(/\\/g, "/").replace(/^\.\//, ""));
@@ -351,11 +357,13 @@ export async function buildRepositoryContext({
       continue;
     }
 
+    const sha256 = createHash("sha256").update(rawContent, "utf8").digest("hex");
     const clipped = rawContent.length > maxFileBytes ? truncateToBudget(rawContent, maxFileBytes).content : rawContent;
     const score = scoreFile(relPath, clipped, { fileHints, keywords });
     candidates.push({
       path: relPath,
       content: clipped,
+      sha256,
       score,
       sizeBytes: stat.size,
     });
@@ -384,6 +392,7 @@ export async function buildRepositoryContext({
     contextFiles.push({
       path: candidate.path,
       content,
+      sha256: candidate.sha256,
       truncated,
     });
     usedTokens += fileTokens;

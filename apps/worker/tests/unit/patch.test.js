@@ -185,4 +185,41 @@ describe("Patch Validation and Application", () => {
     const appContent = await fs.readFile(path.join(tmpDir, "src/app.js"), "utf8");
     expect(appContent).toContain('"hello"');
   });
+
+  it("verifies expectedHash on replace and blocks project forbiddenPaths", async () => {
+    const { createHash } = await import("node:crypto");
+    const dupContent = await fs.readFile(path.join(tmpDir, "src/dup.js"), "utf8");
+    const goodHash = createHash("sha256").update(dupContent, "utf8").digest("hex");
+    const badHash = "0".repeat(64);
+
+    await expect(
+      validateAndPreparePatch({
+        workspaceDir: tmpDir,
+        patchInput: {
+          summary: "Wrong hash",
+          operations: [{ action: "replace", path: "src/dup.js", content: "export const x = 2;\n", expectedHash: badHash }],
+        },
+      }),
+    ).rejects.toThrow(/Hash mismatch/i);
+
+    await expect(
+      validateAndPreparePatch({
+        workspaceDir: tmpDir,
+        forbiddenPaths: ["src/dup.js"],
+        patchInput: {
+          summary: "Forbidden path",
+          operations: [{ action: "replace", path: "src/dup.js", content: "export const x = 2;\n", expectedHash: goodHash }],
+        },
+      }),
+    ).rejects.toThrow(/forbidden/i);
+
+    const prepared = await validateAndPreparePatch({
+      workspaceDir: tmpDir,
+      patchInput: {
+        summary: "Valid hash replace",
+        operations: [{ action: "replace", path: "src/dup.js", content: "export const x = 2;\n", expectedHash: goodHash }],
+      },
+    });
+    expect(prepared.changedFiles).toHaveLength(1);
+  });
 });

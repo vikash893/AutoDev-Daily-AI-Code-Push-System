@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "dev": "concurrently -k -n web,api,ai -c cyan,green,magenta \"npm:dev:web\" \"npm:dev:api\" \"npm:dev:ai\"",
+    "dev:all": "concurrently -k -n web,api,ai,worker -c cyan,green,magenta,yellow \"npm:dev:web\" \"npm:dev:api\" \"npm:dev:ai\" \"npm:dev:worker\"",
     "dev:web": "npm run dev --workspace @autodev/web",
     "dev:api": "npm run dev --workspace @autodev/api",
     "dev:ai": "npm run dev --workspace @autodev/ai",

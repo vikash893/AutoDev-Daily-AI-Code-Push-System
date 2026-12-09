@@ -1,165 +1,121 @@
-
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
-  ArrowDownRight,
-  ArrowUpRight,
-  Bell,
-  Bot,
+  BarChart3,
   CheckCircle2,
-  ChevronDown,
-  CircleHelp,
-  Clock3,
   Code2,
-  Command,
-  CreditCard,
   FolderGit2,
   GitBranch,
-  GitPullRequest,
   LayoutDashboard,
+  LogOut,
   Menu,
   Plus,
   Search,
   Settings,
-  ShieldCheck,
-  Sparkles,
-  Terminal,
-  Users,
   X,
-  Zap,
-  AlertCircle,
-  MoreHorizontal,
 } from "lucide-react";
+import toast from "react-hot-toast";
+import RunLogDrawer from "./components/logs/RunLogDrawer.jsx";
+import { useAuth } from "./context/AuthContext.jsx";
+import AnalyticsPage from "./pages/AnalyticsPage.jsx";
+import AuthPage from "./pages/AuthPage.jsx";
+import OverviewPage from "./pages/OverviewPage.jsx";
+import ProjectsPage, { CreateProjectModal } from "./pages/ProjectsPage.jsx";
+import RunsPage from "./pages/RunsPage.jsx";
+import SettingsPage from "./pages/SettingsPage.jsx";
+import TasksPage from "./pages/TasksPage.jsx";
+import { getApiErrorMessage, projectsApi, runsApi, tasksApi } from "./services/api.js";
 
-const navigation = [
+const NAVIGATION = [
   { label: "Overview", icon: LayoutDashboard },
   { label: "Projects", icon: FolderGit2 },
   { label: "Tasks", icon: CheckCircle2 },
   { label: "Runs", icon: Activity },
-  { label: "Analytics", icon: CreditCard },
+  { label: "Analytics", icon: BarChart3 },
+  { label: "Settings", icon: Settings },
 ];
 
-const activities = [
-  {
-    icon: CheckCircle2,
-    color: "green",
-    title: "Task completed successfully",
-    detail: "Authentication API · autodev-web",
-    time: "2 minutes ago",
-  },
-  {
-    icon: GitPullRequest,
-    color: "purple",
-    title: "Pull request created",
-    detail: "PR #128 · feature/user-auth",
-    time: "18 minutes ago",
-  },
-  {
-    icon: AlertCircle,
-    color: "red",
-    title: "Execution failed",
-    detail: "Payment integration · ecommerce-api",
-    time: "42 minutes ago",
-  },
-  {
-    icon: Sparkles,
-    color: "blue",
-    title: "AI generated 8 new tasks",
-    detail: "Mobile application · autodev-mobile",
-    time: "1 hour ago",
-  },
-];
+export default function App() {
+  const { user, loading: authLoading, logout } = useAuth();
+  const [activePage, setActivePage] = useState("Overview");
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [search, setSearch] = useState("");
 
-const runs = [
-  {
-    id: "#RUN-2841",
-    task: "Implement user authentication",
-    project: "autodev-web",
-    status: "Success",
-    duration: "2m 34s",
-    cost: "$0.042",
-  },
-  {
-    id: "#RUN-2840",
-    task: "Create payment integration",
-    project: "ecommerce-api",
-    status: "Failed",
-    duration: "1m 12s",
-    cost: "$0.018",
-  },
-  {
-    id: "#RUN-2839",
-    task: "Update dashboard components",
-    project: "autodev-web",
-    status: "Success",
-    duration: "3m 48s",
-    cost: "$0.056",
-  },
-  {
-    id: "#RUN-2838",
-    task: "Fix responsive navigation",
-    project: "portfolio-app",
-    status: "Running",
-    duration: "0m 48s",
-    cost: "$0.012",
-  },
-];
+  const [projects, setProjects] = useState([]);
+  const [runs, setRuns] = useState([]);
+  const [tasksCount, setTasksCount] = useState(0);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [activeRunId, setActiveRunId] = useState(null);
 
-const stats = [
-  {
-    title: "Total Projects",
-    value: "12",
-    change: "+2 this month",
-    icon: FolderGit2,
-    color: "purple",
-    trend: "up",
-  },
-  {
-    title: "Total Tasks",
-    value: "248",
-    change: "+18 this week",
-    icon: CheckCircle2,
-    color: "blue",
-    trend: "up",
-  },
-  {
-    title: "Successful Runs",
-    value: "186",
-    change: "+12.5%",
-    icon: Zap,
-    color: "green",
-    trend: "up",
-  },
-  {
-    title: "Failed Runs",
-    value: "14",
-    change: "-4.2%",
-    icon: AlertCircle,
-    color: "red",
-    trend: "down",
-  },
-];
+  const loadWorkspaceData = useCallback(async () => {
+    if (!user) return;
+    setDataLoading(true);
+    try {
+      const [projRes, runRes] = await Promise.all([projectsApi.list(), runsApi.listAll()]);
+      const projectList = projRes.projects || [];
+      setProjects(projectList);
+      setRuns(runRes.runs || []);
 
-const chartData = [
-  { day: "Mon", value: 42 },
-  { day: "Tue", value: 68 },
-  { day: "Wed", value: 52 },
-  { day: "Thu", value: 88 },
-  { day: "Fri", value: 62 },
-  { day: "Sat", value: 76 },
-  { day: "Sun", value: 95 },
-];
+      if (projectList.length > 0) {
+        setSelectedProjectId((prev) =>
+          prev && projectList.some((p) => p.id === prev) ? prev : projectList[0].id,
+        );
+        const taskCounts = await Promise.all(
+          projectList.slice(0, 10).map((p) =>
+            tasksApi
+              .list(p.id)
+              .then((d) => (d.tasks || []).length)
+              .catch(() => 0),
+          ),
+        );
+        setTasksCount(taskCounts.reduce((a, b) => a + b, 0));
+      } else {
+        setSelectedProjectId("");
+        setTasksCount(0);
+      }
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to load workspace data"));
+    } finally {
+      setDataLoading(false);
+    }
+  }, [user]);
 
-function Sidebar({ active, setActive, mobileOpen, setMobileOpen }) {
+  useEffect(() => {
+    if (user) {
+      loadWorkspaceData();
+    }
+  }, [user, loadWorkspaceData]);
+
+  if (authLoading) {
+    return (
+      <div className="auth-shell">
+        <div className="muted-text">Restoring workspace session...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthPage />;
+  }
+
+  const initials = (user.name || user.email || "AD")
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+
+  function openProjectTasks(projectId) {
+    setSelectedProjectId(projectId);
+    setActivePage("Tasks");
+  }
+
   return (
-    <>
-      {mobileOpen && (
-        <div
-          className="sidebar-overlay"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
+    <div className="app-shell">
+      {mobileOpen && <div className="sidebar-overlay" onClick={() => setMobileOpen(false)} />}
 
       <aside className={`sidebar ${mobileOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
@@ -179,377 +135,53 @@ function Sidebar({ active, setActive, mobileOpen, setMobileOpen }) {
           </button>
         </div>
 
-        <div className="workspace-switch">
-          <div className="workspace-avatar">V</div>
-          <div className="workspace-info">
-            <strong>My Workspace</strong>
-            <span>Free Plan</span>
-          </div>
-          <ChevronDown size={16} />
-        </div>
-
         <div className="nav-section">
           <span className="nav-heading">WORKSPACE</span>
-          {navigation.map((item) => {
+          {NAVIGATION.map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.label}
-                className={`nav-item ${
-                  active === item.label ? "active" : ""
-                }`}
+                className={`nav-item ${activePage === item.label ? "active" : ""}`}
                 onClick={() => {
-                  setActive(item.label);
+                  setActivePage(item.label);
                   setMobileOpen(false);
                 }}
               >
-                <Icon size={18} />
+                <Icon size={17} />
                 <span>{item.label}</span>
-                {item.label === "Tasks" && (
-                  <span className="nav-count">8</span>
-                )}
               </button>
             );
           })}
         </div>
 
-        <div className="nav-section">
-          <span className="nav-heading">CONFIGURATION</span>
+        <div className="sidebar-bottom">
           <button
-            className={`nav-item ${active === "GitHub" ? "active" : ""}`}
-            onClick={() => setActive("GitHub")}
+            className="github-card"
+            onClick={() => {
+              setActivePage("Settings");
+              setMobileOpen(false);
+            }}
           >
             <GitBranch size={18} />
-            <span>GitHub Integration</span>
-          </button>
-          <button
-            className={`nav-item ${active === "Settings" ? "active" : ""}`}
-            onClick={() => setActive("Settings")}
-          >
-            <Settings size={18} />
-            <span>Settings</span>
-          </button>
-        </div>
-
-        <div className="sidebar-bottom">
-          <div className="usage-card">
-            <div className="usage-heading">
-              <Zap size={16} />
-              <strong>AI Usage</strong>
+            <div>
+              <strong>GitHub</strong>
+              <small>{user.githubConnected ? "Token connected" : "Connect your PAT"}</small>
             </div>
-            <div className="usage-numbers">
-              <strong>$12.40</strong>
-              <span>/ $50.00</span>
-            </div>
-            <div className="usage-track">
-              <div className="usage-progress" />
-            </div>
-            <p>24.8% of monthly budget used</p>
-          </div>
-
-          <button className="nav-item">
-            <CircleHelp size={18} />
-            <span>Help & Support</span>
           </button>
 
-          <div className="profile">
-            <div className="profile-avatar">VK</div>
+          <div className="profile-card">
+            <div className="profile-avatar">{initials}</div>
             <div className="profile-info">
-              <strong>Workspace Owner</strong>
-              <span>owner@autodev.ai</span>
+              <strong>{user.name}</strong>
+              <span>{user.role}</span>
             </div>
-            <MoreHorizontal size={19} />
+            <button className="icon-button" onClick={logout} title="Sign out" aria-label="Sign out">
+              <LogOut size={16} />
+            </button>
           </div>
         </div>
       </aside>
-    </>
-  );
-}
-
-function StatCard({ stat, index }) {
-  const Icon = stat.icon;
-
-  return (
-    <motion.div
-      className="stat-card"
-      initial={{ opacity: 0, y: 15 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: index * 0.08 }}
-    >
-      <div className="stat-top">
-        <div className={`stat-icon ${stat.color}`}>
-          <Icon size={19} />
-        </div>
-        <span className={`trend ${stat.trend}`}>
-          {stat.trend === "up" ? (
-            <ArrowUpRight size={14} />
-          ) : (
-            <ArrowDownRight size={14} />
-          )}
-          {stat.change}
-        </span>
-      </div>
-      <p>{stat.title}</p>
-      <h2>{stat.value}</h2>
-    </motion.div>
-  );
-}
-
-function CreateProjectModal({ close }) {
-  const [projectName, setProjectName] = useState("");
-  const [repository, setRepository] = useState("");
-
-  function handleSubmit(e) {
-    e.preventDefault();
-    alert(
-      `Project "${projectName}" submitted. Connect the backend to save it.`,
-    );
-    close();
-  }
-
-  return (
-    <div className="modal-backdrop" onMouseDown={close}>
-      <motion.div
-        className="modal"
-        initial={{ opacity: 0, scale: 0.95, y: 15 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <div>
-            <span className="modal-icon"><FolderGit2 size={20} /></span>
-            <h2>Create new project</h2>
-            <p>Set up a project for your AI development workflow.</p>
-          </div>
-          <button className="icon-button" onClick={close}>
-            <X size={19} />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit}>
-          <label>Project name</label>
-          <input
-            required
-            placeholder="e.g. My Awesome App"
-            value={projectName}
-            onChange={(e) => setProjectName(e.target.value)}
-          />
-
-          <label>GitHub repository URL</label>
-          <input
-            required
-            type="url"
-            placeholder="https://github.com/username/repository"
-            value={repository}
-            onChange={(e) => setRepository(e.target.value)}
-          />
-
-          <div className="modal-actions">
-            <button type="button" className="secondary-button" onClick={close}>
-              Cancel
-            </button>
-            <button type="submit" className="primary-button">
-              <Plus size={16} /> Create project
-            </button>
-          </div>
-        </form>
-      </motion.div>
-    </div>
-  );
-}
-
-function Dashboard() {
-  return (
-    <>
-      <div className="page-heading">
-        <div>
-          <div className="breadcrumb">WORKSPACE / OVERVIEW</div>
-          <h1>Dashboard</h1>
-          <p>Here's what's happening with your AI development workspace.</p>
-        </div>
-        <div className="live-indicator">
-          <span /> System operational
-        </div>
-      </div>
-
-      <div className="stats-grid">
-        {stats.map((stat, index) => (
-          <StatCard key={stat.title} stat={stat} index={index} />
-        ))}
-      </div>
-
-      <div className="cost-card">
-        <div className="cost-icon"><CreditCard size={20} /></div>
-        <div className="cost-content">
-          <span>Total AI Cost</span>
-          <strong>$12.40</strong>
-        </div>
-        <div className="cost-note">
-          <span>Current billing period</span>
-          <strong>24.8% of $50 budget</strong>
-        </div>
-        <div className="cost-progress">
-          <div />
-        </div>
-      </div>
-
-      <div className="dashboard-grid">
-        <section className="panel chart-panel">
-          <div className="panel-header">
-            <div>
-              <h3>Execution Overview</h3>
-              <p>Daily AI task executions</p>
-            </div>
-            <button className="select-button">
-              This week <ChevronDown size={15} />
-            </button>
-          </div>
-
-          <div className="chart-summary">
-            <strong>124</strong>
-            <span> total executions</span>
-            <span className="chart-growth">
-              <ArrowUpRight size={14} /> 18.6%
-            </span>
-          </div>
-
-          <div className="chart">
-            <div className="chart-grid-lines">
-              <span>100</span>
-              <span>75</span>
-              <span>50</span>
-              <span>25</span>
-              <span>0</span>
-            </div>
-            <div className="chart-bars">
-              {chartData.map((item) => (
-                <div className="bar-column" key={item.day}>
-                  <div className="bar-area">
-                    <motion.div
-                      className="bar"
-                      initial={{ height: 0 }}
-                      animate={{ height: `${item.value}%` }}
-                      transition={{ duration: 0.7 }}
-                      title={`${item.value} executions`}
-                    />
-                  </div>
-                  <span>{item.day}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="chart-legend">
-            <span><i /> Successful executions</span>
-          </div>
-        </section>
-
-        <section className="panel activity-panel">
-          <div className="panel-header">
-            <div>
-              <h3>Recent Activity</h3>
-              <p>Latest workspace events</p>
-            </div>
-            <button className="text-button">View all</button>
-          </div>
-
-          <div className="activity-list">
-            {activities.map((item, index) => {
-              const Icon = item.icon;
-              return (
-                <div className="activity-item" key={index}>
-                  <div className={`activity-icon ${item.color}`}>
-                    <Icon size={17} />
-                  </div>
-                  <div className="activity-content">
-                    <strong>{item.title}</strong>
-                    <span>{item.detail}</span>
-                    <small>{item.time}</small>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-
-      <section className="panel runs-panel">
-        <div className="panel-header">
-          <div>
-            <h3>Recent Runs</h3>
-            <p>Monitor your latest AI executions</p>
-          </div>
-          <button className="text-button">View all runs <ArrowUpRight size={15} /></button>
-        </div>
-
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>RUN ID</th>
-                <th>TASK</th>
-                <th>STATUS</th>
-                <th>DURATION</th>
-                <th>AI COST</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((run) => (
-                <tr key={run.id}>
-                  <td className="run-id">{run.id}</td>
-                  <td>
-                    <strong className="task-name">{run.task}</strong>
-                    <span className="project-name">{run.project}</span>
-                  </td>
-                  <td>
-                    <span className={`status ${run.status.toLowerCase()}`}>
-                      <i /> {run.status}
-                    </span>
-                  </td>
-                  <td>{run.duration}</td>
-                  <td className="run-cost">{run.cost}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <footer className="dashboard-footer">
-        <span>AutoDev v1.0.0</span>
-        <span><span className="footer-dot" /> All systems operational</span>
-        <span>Built for developers, powered by AI.</span>
-      </footer>
-    </>
-  );
-}
-
-function ComingSoon({ name, setActive }) {
-  return (
-    <div className="coming-soon">
-      <div className="coming-icon"><Bot size={34} /></div>
-      <h2>{name}</h2>
-      <p>This section will be implemented in the next development phase.</p>
-      <button className="primary-button" onClick={() => setActive("Overview")}>
-        <LayoutDashboard size={16} /> Back to dashboard
-      </button>
-    </div>
-  );
-}
-
-export default function App() {
-  const [active, setActive] = useState("Overview");
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [search, setSearch] = useState("");
-
-  return (
-    <div className="app-shell">
-      <Sidebar
-        active={active}
-        setActive={setActive}
-        mobileOpen={mobileOpen}
-        setMobileOpen={setMobileOpen}
-      />
 
       <main className="main-content">
         <header className="topbar">
@@ -564,53 +196,93 @@ export default function App() {
             <div className="topbar-search">
               <Search size={17} />
               <input
-                placeholder="Search anything..."
+                placeholder="Search projects or runs..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
-              <kbd><Command size={11} /> K</kbd>
             </div>
           </div>
 
           <div className="topbar-actions">
-            <span className="topbar-date">Workspace overview</span>
-            <button className="icon-button notification-button" aria-label="Notifications">
-              <Bell size={19} />
-              <i />
-            </button>
-            <div className="topbar-user">VK</div>
+            <span className="topbar-date">{activePage}</span>
+            <div className="topbar-user">{initials}</div>
           </div>
         </header>
 
         <div className="page-content">
           <AnimatePresence mode="wait">
             <motion.div
-              key={active}
-              initial={{ opacity: 0, y: 8 }}
+              key={activePage}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -5 }}
-              transition={{ duration: 0.18 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.15 }}
             >
-              {active === "Overview" ? (
-                <Dashboard />
-              ) : (
-                <ComingSoon name={active} setActive={setActive} />
+              {activePage === "Overview" && (
+                <OverviewPage
+                  projects={projects}
+                  runs={runs}
+                  tasksCount={tasksCount}
+                  loading={dataLoading}
+                  onNavigate={setActivePage}
+                  onOpenNewProject={() => setProjectModalOpen(true)}
+                  onSelectRun={(id) => setActiveRunId(id)}
+                  onSelectProjectTasks={openProjectTasks}
+                />
               )}
+
+              {activePage === "Projects" && (
+                <ProjectsPage
+                  projects={projects}
+                  search={search}
+                  onRefresh={loadWorkspaceData}
+                  onOpenNewProject={() => setProjectModalOpen(true)}
+                  onOpenTasks={openProjectTasks}
+                />
+              )}
+
+              {activePage === "Tasks" && (
+                <TasksPage
+                  projects={projects}
+                  selectedProjectId={selectedProjectId}
+                  onSelectProject={setSelectedProjectId}
+                  onOpenRun={(id) => setActiveRunId(id)}
+                  onRefreshRuns={loadWorkspaceData}
+                />
+              )}
+
+              {activePage === "Runs" && (
+                <RunsPage
+                  runs={runs}
+                  search={search}
+                  onRefresh={loadWorkspaceData}
+                  onSelectRun={(id) => setActiveRunId(id)}
+                />
+              )}
+
+              {activePage === "Analytics" && <AnalyticsPage projects={projects} runs={runs} />}
+
+              {activePage === "Settings" && <SettingsPage />}
             </motion.div>
           </AnimatePresence>
         </div>
 
-        <button
-          className="floating-create"
-          onClick={() => setModalOpen(true)}
-        >
+        <button className="floating-create" onClick={() => setProjectModalOpen(true)}>
           <Plus size={18} /> New Project
         </button>
       </main>
 
-      <AnimatePresence>
-        {modalOpen && <CreateProjectModal close={() => setModalOpen(false)} />}
-      </AnimatePresence>
+      <CreateProjectModal
+        open={projectModalOpen}
+        onClose={() => setProjectModalOpen(false)}
+        onCreated={() => loadWorkspaceData()}
+      />
+
+      <RunLogDrawer
+        runId={activeRunId}
+        onClose={() => setActiveRunId(null)}
+        onRunUpdated={() => loadWorkspaceData()}
+      />
     </div>
   );
 }

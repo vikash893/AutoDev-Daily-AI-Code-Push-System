@@ -125,8 +125,8 @@ export function loadConfig(env = process.env) {
       shutdownTimeoutMs: env.WORKER_SHUTDOWN_TIMEOUT_MS || undefined,
     },
     backend: {
-      url: env.BACKEND_URL || undefined,
-      internalSecret: env.INTERNAL_API_SECRET || "",
+      url: env.BACKEND_URL || env.BACKEND_API_URL || undefined,
+      internalSecret: env.INTERNAL_API_SECRET || env.WORKER_SERVICE_TOKEN || "",
       authHeader: env.INTERNAL_AUTH_HEADER || undefined,
       requestTimeoutMs: env.BACKEND_REQUEST_TIMEOUT_MS || undefined,
       aiTimeoutMs: env.AI_REQUEST_TIMEOUT_MS || undefined,
@@ -176,7 +176,7 @@ export function loadConfig(env = process.env) {
       allowLockfileChanges: env.ALLOW_LOCKFILE_CHANGES ?? undefined,
     },
     ai: {
-      maxTokens: env.AI_MAX_TOKENS || undefined,
+      maxTokens: env.AI_MAX_TOKENS || env.AI_MAX_CONTEXT_TOKENS || undefined,
       contextMaxFiles: env.CONTEXT_MAX_FILES || undefined,
       contextMaxFileBytes: env.CONTEXT_MAX_FILE_BYTES || undefined,
       contextTokenBudget: env.CONTEXT_TOKEN_BUDGET || undefined,
@@ -188,7 +188,7 @@ export function loadConfig(env = process.env) {
       renewIntervalMs: env.PROJECT_LOCK_RENEW_INTERVAL_MS || undefined,
     },
     scheduler: {
-      enabled: env.ENABLE_SCHEDULER ?? undefined,
+      enabled: env.ENABLE_SCHEDULER ?? env.SCHEDULER_ENABLED ?? undefined,
       mode: env.SCHEDULER_MODE || undefined,
       pollIntervalMs: env.SCHEDULER_POLL_INTERVAL_MS || undefined,
       globalConcurrency: env.SCHEDULER_GLOBAL_CONCURRENCY || undefined,

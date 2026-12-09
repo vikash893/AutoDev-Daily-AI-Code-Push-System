@@ -206,7 +206,7 @@ export async function createPullRequest({
         prNumber: existingPr.number,
         prUrl: existingPr.html_url,
       });
-      await updateTaskInReview(backendClient, task, existingPr.html_url, runId, logger);
+      await updateTaskInReview(backendClient, task, existingPr.html_url, existingPr.number, project, runId, logger);
       return {
         created: false,
         existing: true,
@@ -238,7 +238,7 @@ export async function createPullRequest({
     });
 
     // Move task to IN_REVIEW (never DONE — DONE happens only after PR merge webhook)
-    await updateTaskInReview(backendClient, task, pr.html_url, runId, logger);
+    await updateTaskInReview(backendClient, task, pr.html_url, pr.number, project, runId, logger);
 
     return {
       created: true,
@@ -256,12 +256,14 @@ export async function createPullRequest({
   }
 }
 
-async function updateTaskInReview(backendClient, task, prUrl, runId, logger) {
+async function updateTaskInReview(backendClient, task, prUrl, prNumber, project, runId, logger) {
   const taskId = task?.id || task?._id || task?.taskId;
   if (!backendClient || !taskId) return;
   try {
     await backendClient.updateTaskStatus(taskId, {
       status: TaskStatuses.IN_REVIEW,
+      projectId: project?.id || task?.projectId,
+      prNumber,
       prUrl,
       runId,
     });

@@ -1,4 +1,6 @@
-import { pathToFileURL } from "node:url";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import dotenv from "dotenv";
 import { loadConfig, extractConfiguredSecrets } from "./config.js";
 import { ErrorCodes, LogSteps, RunStatuses, TaskStatuses, WorkerError, isWorkerError } from "./errors.js";
 import { cloneRepository } from "./pipeline/clone.js";
@@ -12,7 +14,7 @@ import { executeWithRetry } from "./pipeline/retry.js";
 import { RunQueueConsumer, createRedisConnection } from "./queue.js";
 import { KillSwitch } from "./safety/killSwitch.js";
 import { ProjectLockManager } from "./safety/lock.js";
-import { redact } from "./safety/redact.js";
+import { createRedactor, redact } from "./safety/redact.js";
 import { assertNoSecrets } from "./safety/secretScan.js";
 import { SandboxExecutor } from "./sandbox/executor.js";
 import { WorkerScheduler } from "./scheduler.js";
@@ -42,8 +44,13 @@ async function hydrateRunContext(jobData, backendClient) {
 
   const project = runData.project || {};
   const projectId = String(runData.projectId || project.id || project._id || "");
-  const repoUrl = String(runData.repoUrl || project.repoUrl || project.repositoryUrl || "");
+  const derivedRepoUrl =
+    project.repoOwner && project.repoName
+      ? `https://github.com/${project.repoOwner}/${project.repoName}.git`
+      : "";
+  const repoUrl = String(runData.repoUrl || project.repoUrl || project.repositoryUrl || derivedRepoUrl || "");
   const baseBranch = String(runData.baseBranch || project.defaultBranch || project.baseBranch || "");
+  const githubToken = String(runData.githubToken || project.githubToken || "");
 
   return {
     runData,
@@ -51,6 +58,7 @@ async function hydrateRunContext(jobData, backendClient) {
     projectId,
     repoUrl,
     baseBranch,
+    githubToken,
   };
 }
 
@@ -115,7 +123,6 @@ export async function executeRun(jobData, deps = {}) {
 
   const signal = deps.signal;
   const runId = jobData.runId;
-  const dryRun = Boolean(jobData.dryRun ?? config.modes.dryRun);
   const prOnly = Boolean(jobData.prOnly ?? config.modes.prOnly);
 
   let lockLease = null;
@@ -129,6 +136,18 @@ export async function executeRun(jobData, deps = {}) {
     const { runData, project, projectId } = hydrated;
     const repoUrl = hydrated.repoUrl;
     const baseBranch = hydrated.baseBranch || config.git.defaultBaseBranch;
+    const githubToken = hydrated.githubToken || config.git.githubToken;
+    const effectiveDryRun = Boolean(jobData.dryRun ?? (project.autonomy === "manual" ? true : config.modes.dryRun));
+    if (hydrated.githubToken && !secrets.includes(hydrated.githubToken)) {
+      secrets.push(hydrated.githubToken);
+      const updatedRedact = createRedactor(secrets);
+      logger.redact = updatedRedact;
+      backendClient.redactFn = updatedRedact;
+    }
+    const effectiveConfig =
+      typeof project.timeoutSec === "number" && project.timeoutSec > 0
+        ? { ...config, sandbox: { ...config.sandbox, timeoutMs: project.timeoutSec * 1000 } }
+        : config;
 
     if (!projectId) {
       throw new WorkerError(ErrorCodes.VALIDATION_ERROR, `Run "${runId}" is missing projectId`);
@@ -182,7 +201,7 @@ export async function executeRun(jobData, deps = {}) {
     lockLease = await lockManager.acquire(projectId, runId);
 
     // Mark task IN_PROGRESS once lock is acquired
-    await safeUpdateTask(backendClient, taskId, { status: TaskStatuses.IN_PROGRESS, runId }, logger);
+    await safeUpdateTask(backendClient, taskId, { status: TaskStatuses.IN_PROGRESS, projectId, runId }, logger);
 
     // 3. CHECK_KILL_SWITCH
     await killSwitch.assertActive({ runId, projectId, project, signal });
@@ -207,7 +226,7 @@ export async function executeRun(jobData, deps = {}) {
       runId,
       baseBranch,
       workspaceRoot: config.git.workspaceRoot,
-      githubToken: config.git.githubToken,
+      githubToken,
       preserveWorkspaceOnDebug: config.git.preserveWorkspaceOnDebug,
       logger,
     });
@@ -276,6 +295,7 @@ export async function executeRun(jobData, deps = {}) {
       errorOutput: null,
       attempt: 0,
       maxTokens: config.ai.maxTokens,
+      model: project.model,
       logger,
     });
 
@@ -304,9 +324,10 @@ export async function executeRun(jobData, deps = {}) {
     const preparedPatch = await validateAndPreparePatch({
       workspaceDir: workspaceHandle.workspaceDir,
       patchInput: initialPatch,
-      maxChangedFiles: config.patch.maxChangedFiles,
-      maxChangedLines: config.patch.maxChangedLines,
+      maxChangedFiles: project.maxFiles ?? config.patch.maxChangedFiles,
+      maxChangedLines: project.maxLines ?? config.patch.maxChangedLines,
       allowLockfileChanges: config.patch.allowLockfileChanges,
+      forbiddenPaths: project.forbiddenPaths || [],
     });
 
     const appliedPatch = await applyPreparedPatch({
@@ -342,7 +363,7 @@ export async function executeRun(jobData, deps = {}) {
       initialPatch,
       initialAppliedPatch: appliedPatch,
       executor,
-      config,
+      config: effectiveConfig,
       backendClient,
       costCalculator,
       killSwitch,
@@ -371,8 +392,8 @@ export async function executeRun(jobData, deps = {}) {
       runId,
       step: LogSteps.PUSH_TO_GITHUB,
       status: "RUNNING",
-      message: dryRun ? "Creating local branch & commit (DRY_RUN)" : "Creating branch, committing, and pushing to GitHub",
-      metadata: { dryRun, prOnly },
+      message: effectiveDryRun ? "Creating local branch & commit (DRY_RUN)" : "Creating branch, committing, and pushing to GitHub",
+      metadata: { dryRun: effectiveDryRun, prOnly },
     });
 
     const gitResult = await commitAndPushFn({
@@ -382,12 +403,12 @@ export async function executeRun(jobData, deps = {}) {
       task: selectedTask,
       summary: retryOutcome.finalPatch.summary,
       changedFiles: retryOutcome.appliedPatch.changedFiles,
-      githubToken: config.git.githubToken,
+      githubToken,
       authorName: config.git.authorName,
       authorEmail: config.git.authorEmail,
       coAuthor: config.git.coAuthor,
       prOnly,
-      dryRun,
+      dryRun: effectiveDryRun,
       logger,
     });
 
@@ -395,7 +416,7 @@ export async function executeRun(jobData, deps = {}) {
       runId,
       step: LogSteps.PUSH_TO_GITHUB,
       status: "SUCCEEDED",
-      message: dryRun
+      message: effectiveDryRun
         ? `DRY_RUN: branch "${gitResult.branchName}" committed locally`
         : `Pushed branch "${gitResult.branchName}" (${gitResult.commitSha})`,
       duration: Date.now() - pushStart,
@@ -403,7 +424,7 @@ export async function executeRun(jobData, deps = {}) {
         branchName: gitResult.branchName,
         commitSha: gitResult.commitSha,
         pushed: gitResult.pushed,
-        dryRun,
+        dryRun: effectiveDryRun,
       },
     });
 
@@ -416,8 +437,8 @@ export async function executeRun(jobData, deps = {}) {
       runId,
       step: LogSteps.CREATE_PULL_REQUEST,
       status: "RUNNING",
-      message: dryRun ? "Generating Pull Request preview (DRY_RUN)" : "Creating GitHub Pull Request",
-      metadata: { branchName: gitResult.branchName, baseBranch, dryRun },
+      message: effectiveDryRun ? "Generating Pull Request preview (DRY_RUN)" : "Creating GitHub Pull Request",
+      metadata: { branchName: gitResult.branchName, baseBranch, dryRun: effectiveDryRun },
     });
 
     const prResult = await createPrFn({
@@ -432,8 +453,8 @@ export async function executeRun(jobData, deps = {}) {
       verification: retryOutcome.verification,
       retriesUsed: retryOutcome.retriesUsed,
       costSummary,
-      githubToken: config.git.githubToken,
-      dryRun,
+      githubToken,
+      dryRun: effectiveDryRun,
       octokitClient: deps.octokitClient,
       backendClient,
       logger,
@@ -443,7 +464,7 @@ export async function executeRun(jobData, deps = {}) {
       runId,
       step: LogSteps.CREATE_PULL_REQUEST,
       status: "SUCCEEDED",
-      message: dryRun
+      message: effectiveDryRun
         ? "DRY_RUN: Pull Request creation skipped"
         : `Pull Request #${prResult.prNumber} ready: ${prResult.prUrl}`,
       duration: Date.now() - prStart,
@@ -451,7 +472,7 @@ export async function executeRun(jobData, deps = {}) {
         prNumber: prResult.prNumber,
         prUrl: prResult.prUrl,
         existing: prResult.existing,
-        dryRun,
+        dryRun: effectiveDryRun,
       },
     });
 
@@ -468,7 +489,8 @@ export async function executeRun(jobData, deps = {}) {
         prNumber: prResult.prNumber,
         prUrl: prResult.prUrl,
         retriesUsed: retryOutcome.retriesUsed,
-        dryRun,
+        dryRun: effectiveDryRun,
+        costPaise: costSummary.metadataAvailable ? costSummary.totalCostPaise : undefined,
         cost: costSummary.metadataAvailable ? costSummary : undefined,
       },
       logger,
@@ -484,7 +506,7 @@ export async function executeRun(jobData, deps = {}) {
       prNumber: prResult.prNumber,
       prUrl: prResult.prUrl,
       retriesUsed: retryOutcome.retriesUsed,
-      dryRun,
+      dryRun: effectiveDryRun,
       cost: costSummary,
     };
   } catch (err) {
@@ -572,7 +594,8 @@ async function safeUpdateTask(backendClient, taskId, payload, logger) {
  * Boots the worker daemon (BullMQ consumer + optional scheduler).
  */
 export async function startWorkerDaemon() {
-  await import("dotenv/config");
+  dotenv.config({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../.env") });
+  dotenv.config();
   const config = loadConfig();
   const secrets = extractConfiguredSecrets(config);
   const logger = createLogger({ level: config.logLevel, secrets });

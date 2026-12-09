@@ -4,6 +4,7 @@ import { ErrorCodes, LogSteps, RunStatuses, TaskStatuses } from "../../src/error
 import { buildBranchName, buildCommitMessage } from "../../src/pipeline/git.js";
 import { executeWithRetry } from "../../src/pipeline/retry.js";
 import { matchesCronInTimezone, WorkerScheduler } from "../../src/scheduler.js";
+import { resolveVerificationPlan } from "../../src/pipeline/checks.js";
 import { CostCalculator } from "../../src/utils/costCalculator.js";
 import { WorkerLogger } from "../../src/utils/logger.js";
 
@@ -181,6 +182,32 @@ describe("Worker Utils, Cost, Retry, and Scheduler", () => {
       expect(msg).toContain("fix(autodev): Fix auth bug (T-001)");
       expect(msg).toContain("Task-ID: T-001");
       expect(msg).toContain("Co-authored-by: Dev <dev@example.com>");
+    });
+
+    it("resolves verification commands from project installCommand/lintCommand/testCommand/buildCommand", async () => {
+      const os = await import("node:os");
+      const fs = await import("node:fs/promises");
+      const path = await import("node:path");
+      const ws = await fs.mkdtemp(path.join(os.tmpdir(), "autodev-plan-"));
+      try {
+        const plan = await resolveVerificationPlan({
+          workspaceDir: ws,
+          project: {
+            installCommand: "npm ci",
+            lintCommand: "npm run lint",
+            testCommand: "npm test",
+            buildCommand: "npm run build",
+          },
+        });
+        expect(plan.map((p) => `${p.name}:${p.command}`)).toEqual([
+          "install:npm ci",
+          "lint:npm run lint",
+          "test:npm test",
+          "build:npm run build",
+        ]);
+      } finally {
+        await fs.rm(ws, { recursive: true, force: true });
+      }
     });
   });
 });
