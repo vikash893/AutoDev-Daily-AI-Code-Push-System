@@ -19,6 +19,7 @@
     "dev:worker": "npm run dev --workspace @autodev/worker",
     "start:cluster": "concurrently -k -n api-cluster,ai-cluster -c green,magenta \"npm run start:cluster --workspace @autodev/api\" \"npm run start:cluster --workspace @autodev/ai\"",
     "build": "npm run build --workspace @autodev/web",
+    "seed": "npm run seed --workspace @autodev/api",
     "test": "npm run test --workspaces --if-present",
     "lint": "eslint .",
     "format": "prettier --write ."

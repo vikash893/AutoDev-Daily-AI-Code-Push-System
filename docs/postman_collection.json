@@ -1,0 +1,163 @@
+{
+  "info": {
+    "name": "AutoDev Autonomous AI GitHub Platform API",
+    "_postman_id": "autodev-ps08-collection-v1",
+    "description": "Complete REST & SSE API collection for AutoDev (@autodev/api).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "token", "value": "" },
+    { "key": "repoId", "value": "" },
+    { "key": "taskId", "value": "" },
+    { "key": "executionId", "value": "" },
+    { "key": "scheduleId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Health & Readiness",
+      "item": [
+        { "name": "API Health", "request": { "method": "GET", "url": "{{baseUrl}}/health" } },
+        { "name": "API Ready", "request": { "method": "GET", "url": "{{baseUrl}}/ready" } }
+      ]
+    },
+    {
+      "name": "Authentication",
+      "item": [
+        { "name": "Get OAuth Providers", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/auth/providers" } },
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Demo User\",\"email\":\"user@demo.com\",\"password\":\"Password123!\"}" },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"dev@demo.com\",\"password\":\"Developer@123!\"}" },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        { "name": "Current User (/me)", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/auth/me" } },
+        { "name": "Logout", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/auth/logout" } }
+      ]
+    },
+    {
+      "name": "GitHub & Repositories",
+      "item": [
+        { "name": "GitHub Status", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/github/status" } },
+        {
+          "name": "Connect GitHub PAT",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"accessToken\":\"ghp_your_token\"}" },
+            "url": "{{baseUrl}}/api/v1/github/connect-token"
+          }
+        },
+        { "name": "List Repositories", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/repositories?page=1&limit=15" } },
+        { "name": "Sync Repositories", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/repositories/sync" } },
+        { "name": "Get Branches", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/repositories/{{repoId}}/branches" } },
+        { "name": "Get Tree", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/repositories/{{repoId}}/tree" } },
+        { "name": "Get tasks.json Backlog", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/repositories/{{repoId}}/backlog" } },
+        {
+          "name": "AI Generate tasks.json Backlog",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"description\":\"Build REST endpoints with Zod validation and unit tests\",\"maxTasks\":5}" },
+            "url": "{{baseUrl}}/api/v1/repositories/{{repoId}}/backlog/generate"
+          }
+        },
+        { "name": "Pause Repository (Kill Switch)", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/repositories/{{repoId}}/pause" } },
+        { "name": "Resume Repository", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/repositories/{{repoId}}/resume" } }
+      ]
+    },
+    {
+      "name": "Tasks & Executions",
+      "item": [
+        { "name": "List Tasks", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tasks" } },
+        {
+          "name": "Create Autonomous Task",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"title\":\"Add health readiness check\",\"prompt\":\"Add /ready endpoint verifying database connectivity with unit tests.\",\"repositoryIds\":[\"{{repoId}}\"],\"executionMode\":\"autonomous\",\"maxRetries\":2}" },
+            "url": "{{baseUrl}}/api/v1/tasks"
+          }
+        },
+        { "name": "Get Task Details", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tasks/{{taskId}}" } },
+        { "name": "Stream Execution Logs (SSE)", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/tasks/executions/{{executionId}}/stream" } },
+        {
+          "name": "Approve & Deliver Execution",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"mode\":\"draft_pr\",\"targetBranch\":\"autodev/feature-update\"}" },
+            "url": "{{baseUrl}}/api/v1/tasks/executions/{{executionId}}/approve"
+          }
+        },
+        { "name": "Retry Task", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/tasks/{{taskId}}/retry" } },
+        { "name": "Cancel Task", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/tasks/{{taskId}}/cancel" } }
+      ]
+    },
+    {
+      "name": "Schedules, Dashboard & Settings",
+      "item": [
+        { "name": "List Schedules", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/schedules" } },
+        { "name": "Pause Schedule", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/schedules/{{scheduleId}}/pause" } },
+        { "name": "Resume Schedule", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/schedules/{{scheduleId}}/resume" } },
+        { "name": "Trigger Schedule Now", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/schedules/{{scheduleId}}/trigger" } },
+        { "name": "Dashboard Overview", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/dashboard/overview" } },
+        { "name": "Dashboard Analytics", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/dashboard/analytics" } },
+        {
+          "name": "Save Encrypted Gemini Key",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"apiKey\":\"AIza...\"}" },
+            "url": "{{baseUrl}}/api/v1/settings/gemini"
+          }
+        },
+        { "name": "Test Gemini Connection", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/settings/gemini/test" } }
+      ]
+    },
+    {
+      "name": "Admin & Webhooks",
+      "item": [
+        { "name": "Admin Overview", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/admin/overview" } },
+        {
+          "name": "Toggle Global Kill Switch",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"paused\":true,\"reason\":\"Maintenance\"}" },
+            "url": "{{baseUrl}}/api/v1/admin/kill-switch"
+          }
+        },
+        {
+          "name": "GitHub Webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-GitHub-Event", "value": "pull_request" },
+              { "key": "X-Hub-Signature-256", "value": "sha256=..." }
+            ],
+            "body": { "mode": "raw", "raw": "{\"action\":\"closed\",\"pull_request\":{\"number\":14,\"merged\":true},\"repository\":{\"full_name\":\"divya-dev/commerce-api\"}}" },
+            "url": "{{baseUrl}}/api/v1/webhooks/github"
+          }
+        }
+      ]
+    }
+  ]
+}
