@@ -4,6 +4,7 @@ import { Run } from "../models/Run.js";
 import { RunLog } from "../models/RunLog.js";
 import { Task } from "../models/Task.js";
 import { Lock } from "../models/Lock.js";
+import { Notification } from "../models/Notification.js";
 import { HttpError } from "../utils/http-error.js";
 
 export async function githubWebhook(request, response) {
@@ -47,7 +48,11 @@ async function syncPullRequest(payload) {
   const task = await Task.findOne({ projectId: project.id, prNumber: pullRequest.number });
   if (!task) return;
   task.prUrl = pullRequest.html_url || task.prUrl;
-  if (pullRequest.merged) task.status = "done";
+  if (pullRequest.merged) {
+    task.status = "done";
+  } else if (payload.action === "closed" && task.status === "in_review") {
+    task.status = "todo";
+  }
   await task.save();
 
   if (pullRequest.merged) {
@@ -69,6 +74,24 @@ async function syncPullRequest(payload) {
         message: `Pull request #${pullRequest.number} was merged`,
       });
     }
+    await Notification.create({
+      userId: project.ownerId,
+      projectId: project.id,
+      runId: run?._id || null,
+      type: "pr_merged",
+      title: `PR #${pullRequest.number} merged`,
+      message: `${project.projectName}: ${task.taskId} marked done on merge.`,
+      prUrl: task.prUrl || "",
+    });
+  } else if (payload.action === "closed") {
+    await Notification.create({
+      userId: project.ownerId,
+      projectId: project.id,
+      type: "info",
+      title: `PR #${pullRequest.number} closed without merge`,
+      message: `${project.projectName}: ${task.taskId} returned to todo.`,
+      prUrl: task.prUrl || "",
+    });
   }
 }
 

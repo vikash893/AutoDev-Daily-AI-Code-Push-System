@@ -2,7 +2,7 @@ import { Types } from "mongoose";
 import { Project } from "../models/Project.js";
 import { Run } from "../models/Run.js";
 import { RunLog } from "../models/RunLog.js";
-import { ownedProject } from "../services/project.service.js";
+import { accessibleProject, ownedProject } from "../services/project.service.js";
 import { cancelRun, createRun } from "../services/run.service.js";
 import { HttpError } from "../utils/http-error.js";
 import { redactSecrets } from "../utils/redact-secrets.js";
@@ -13,7 +13,11 @@ export async function createProjectRun(request, response) {
 }
 
 export async function listUserRuns(request, response) {
-  const projects = await Project.find({ ownerId: request.user.id }).select("_id projectName").lean();
+  const projects = await Project.find({
+    $or: [{ ownerId: request.user.id }, { reviewers: request.user.id }],
+  })
+    .select("_id projectName")
+    .lean();
   const projectMap = new Map(projects.map((p) => [String(p._id), p.projectName]));
   const projectIds = projects.map((p) => p._id);
   const runs = await Run.find({ projectId: { $in: projectIds } }).sort({ createdAt: -1 }).limit(100);
@@ -27,13 +31,13 @@ export async function listUserRuns(request, response) {
 }
 
 export async function listProjectRuns(request, response) {
-  await ownedProject(request.params.id, request.user.id);
+  await accessibleProject(request.params.id, request.user);
   const runs = await Run.find({ projectId: request.params.id }).sort({ createdAt: -1 }).limit(100);
   response.json({ runs: runs.map(publicRun) });
 }
 
 export async function getRun(request, response) {
-  const run = await ownedRun(request.params.runId, request.user.id);
+  const run = await accessibleRun(request.params.runId, request.user);
   const logs = await RunLog.find({ runId: run.id }).sort({ timestamp: 1 }).limit(1000);
   response.json({ run: publicRun(run), logs: logs.map(publicLog) });
 }
@@ -45,7 +49,7 @@ export async function cancelRunRequest(request, response) {
 
 export async function streamRun(request, response) {
   const runId = request.params.runId;
-  await ownedRun(runId, request.user.id);
+  await accessibleRun(runId, request.user);
   const cursorValue = request.get("last-event-id") || request.query.after;
   let cursor = cursorValue && Types.ObjectId.isValid(cursorValue)
     ? new Types.ObjectId(cursorValue)
@@ -106,5 +110,13 @@ async function ownedRun(runId, userId) {
   if (!run) throw new HttpError(404, "Run not found");
   const project = await Project.exists({ _id: run.projectId, ownerId: userId });
   if (!project) throw new HttpError(404, "Run not found");
+  return run;
+}
+
+async function accessibleRun(runId, user) {
+  if (!Types.ObjectId.isValid(runId)) throw new HttpError(400, "Invalid run ID");
+  const run = await Run.findById(runId);
+  if (!run) throw new HttpError(404, "Run not found");
+  await accessibleProject(run.projectId, user);
   return run;
 }

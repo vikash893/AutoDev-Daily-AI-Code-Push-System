@@ -2,6 +2,17 @@ import { z } from "zod";
 import { patchSchema } from "@autodev/contracts/patch.schema";
 import { taskSchema } from "@autodev/contracts/task.schema";
 
+export const scheduleSpecSchema = z.object({
+  mode: z.enum(["daily", "interval", "window"]).default("daily"),
+  startAt: z.string().optional(),
+  endAt: z.string().optional(),
+  totalDays: z.number().int().min(1).max(60).optional(),
+  taskCount: z.number().int().min(1).max(30).optional(),
+  dailyTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  intervalMinutes: z.number().int().min(1).max(10080).optional(),
+  timezone: z.string().default("Asia/Kolkata"),
+});
+
 export const generateBacklogRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(10000),
   project: z
@@ -10,25 +21,33 @@ export const generateBacklogRequestSchema = z.object({
       repoOwner: z.string().optional(),
       repoName: z.string().optional(),
       baseBranch: z.string().optional(),
+      conventions: z.string().optional(),
     })
     .passthrough()
     .optional(),
+  schedule: scheduleSpecSchema.optional(),
   model: z.string().trim().optional(),
+  apiKey: z.string().optional(),
 });
 
 export const generateBacklogResponseSchema = z.object({
-  tasks: z.array(
-    taskSchema.pick({
-      taskId: true,
-      title: true,
-      description: true,
-      acceptance: true,
-      priority: true,
-      dependsOn: true,
-      filesHint: true,
-      status: true,
-    }),
-  ).min(1).max(50),
+  tasks: z
+    .array(
+      taskSchema.pick({
+        taskId: true,
+        title: true,
+        description: true,
+        acceptance: true,
+        priority: true,
+        dependsOn: true,
+        filesHint: true,
+        status: true,
+        scheduledAt: true,
+        dayNumber: true,
+      }),
+    )
+    .min(1)
+    .max(50),
 });
 
 export const generatePatchRequestSchema = z.object({
@@ -51,6 +70,7 @@ export const generatePatchRequestSchema = z.object({
   attempt: z.number().int().min(0).default(0),
   maxTokens: z.number().int().positive().max(200_000).default(8000),
   model: z.string().optional(),
+  apiKey: z.string().optional(),
 });
 
 export { patchSchema, taskSchema };

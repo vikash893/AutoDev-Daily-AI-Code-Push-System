@@ -16,6 +16,31 @@ const runSchema = new mongoose.Schema({
   prNumber: { type: Number, min: 1 },
   prUrl: { type: String, default: "" },
   errorMessage: { type: String, default: "" },
+  diff: { type: String, default: "" },
+  diffStats: {
+    files: { type: Number, min: 0, default: 0 },
+    additions: { type: Number, min: 0, default: 0 },
+    deletions: { type: Number, min: 0, default: 0 },
+  },
+  steps: {
+    type: [
+      {
+        name: String,
+        status: String,
+        startedAt: Date,
+        durationMs: Number,
+        message: String,
+      },
+    ],
+    default: [],
+  },
+  tokens: {
+    in: { type: Number, min: 0, default: 0 },
+    out: { type: Number, min: 0, default: 0 },
+  },
+  contextFiles: { type: [String], default: [] },
+  warnings: { type: [String], default: [] },
+  checkOutputs: { type: [mongoose.Schema.Types.Mixed], default: [] },
 }, {
   timestamps: true,
   toJSON: {

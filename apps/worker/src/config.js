@@ -99,7 +99,7 @@ const configSchema = z.object({
   scheduler: z.object({
     enabled: booleanFromEnv.default(false),
     mode: z.enum(["backend", "worker"]).default("backend"),
-    pollIntervalMs: z.coerce.number().int().min(5000).default(60_000),
+    pollIntervalMs: z.coerce.number().int().min(5000).default(15_000),
     globalConcurrency: z.coerce.number().int().min(1).max(50).default(2),
     missedPolicy: z.enum(["skip", "run_once"]).default("skip"),
   }),

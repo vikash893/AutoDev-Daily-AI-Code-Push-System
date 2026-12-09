@@ -170,6 +170,55 @@ describe("Worker Utils, Cost, Retry, and Scheduler", () => {
       expect(onTriggerRun).toHaveBeenCalledTimes(1);
     });
 
+    it("triggers due time-bound scheduledAt tasks once and deduplicates repeat evaluations", async () => {
+      const store = new Map();
+      const fakeRedis = {
+        async set(k, v, ...args) {
+          if (args.includes("NX") && store.has(k)) return null;
+          store.set(k, v);
+          return "OK";
+        },
+        async exists(k) {
+          return store.has(k) ? 1 : 0;
+        },
+      };
+
+      const enqueueRun = vi.fn().mockResolvedValue({ run: { id: "r-due" } });
+      const config = loadConfig({ SCHEDULER_MODE: "worker", ENABLE_SCHEDULER: "true" });
+      const scheduler = new WorkerScheduler({
+        config,
+        redis: fakeRedis,
+        backendClient: { enqueueRun },
+      });
+
+      const now = new Date("2026-12-10T09:35:00Z");
+      const project = {
+        id: "p-time",
+        isActive: true,
+        timezone: "Asia/Kolkata",
+        tasks: [
+          { taskId: "T-10", status: "todo", priority: "normal", scheduledAt: "2026-12-10T09:30:00Z" },
+          { taskId: "T-11", status: "todo", priority: "urgent", scheduledAt: "2026-12-11T09:30:00Z" },
+        ],
+      };
+
+      const first = await scheduler.evaluateAndTriggerProject(project, now);
+      const second = await scheduler.evaluateAndTriggerProject(project, now);
+
+      expect(first.triggered).toBe(true);
+      expect(first.taskId).toBe("T-10");
+      expect(enqueueRun).toHaveBeenCalledTimes(1);
+      expect(enqueueRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: "p-time",
+          taskId: "T-10",
+          trigger: "schedule",
+        }),
+      );
+      expect(second.triggered).toBe(false);
+      expect(second.reason).toBe("ALREADY_SCHEDULED_FOR_SLOT");
+    });
+
     it("formats branch names and conventional commit messages properly", () => {
       expect(buildBranchName({ code: "T-001", title: "Add Health Check Endpoint!" })).toBe(
         "autodev/T-001-add-health-check-endpoint",

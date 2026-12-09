@@ -142,6 +142,7 @@ export async function createPullRequest({
   costSummary = null,
   githubToken = "",
   dryRun = false,
+  autoMerge = false,
   octokitClient,
   backendClient,
   logger,
@@ -240,10 +241,34 @@ export async function createPullRequest({
     // Move task to IN_REVIEW (never DONE — DONE happens only after PR merge webhook)
     await updateTaskInReview(backendClient, task, pr.html_url, pr.number, project, runId, logger);
 
+    let merged = false;
+    if (autoMerge) {
+      try {
+        await octokit.rest.pulls.merge({
+          owner,
+          repo,
+          pull_number: pr.number,
+          merge_method: "squash",
+        });
+        merged = true;
+        logger?.info("Auto-merged green Pull Request (AUTO_MERGE_IF_GREEN)", {
+          runId,
+          prNumber: pr.number,
+        });
+      } catch (mergeErr) {
+        logger?.warn("Auto-merge skipped or blocked by repository rules", {
+          runId,
+          prNumber: pr.number,
+          error: mergeErr?.message || String(mergeErr),
+        });
+      }
+    }
+
     return {
       created: true,
       existing: false,
       dryRun: false,
+      merged,
       prNumber: pr.number,
       prUrl: pr.html_url,
       title: pr.title,

@@ -38,6 +38,7 @@ async function hydrateRunContext(jobData, backendClient) {
         project: runData.project || payload.project || remoteRun.project,
         task: runData.task || payload.task || remoteRun.task,
         tasks: runData.tasks || payload.tasks || remoteRun.tasks,
+        owner: runData.owner || payload.owner || remoteRun.owner || null,
       };
     }
   }
@@ -129,6 +130,9 @@ export async function executeRun(jobData, deps = {}) {
   let workspaceHandle = null;
   let selectedTask = null;
   let finalStatusSet = false;
+  const steps = [];
+  let collectedContextFiles = [];
+  const collectedWarnings = [];
 
   try {
     // Hydrate run/project context
@@ -137,7 +141,14 @@ export async function executeRun(jobData, deps = {}) {
     const repoUrl = hydrated.repoUrl;
     const baseBranch = hydrated.baseBranch || config.git.defaultBaseBranch;
     const githubToken = hydrated.githubToken || config.git.githubToken;
-    const effectiveDryRun = Boolean(jobData.dryRun ?? (project.autonomy === "manual" ? true : config.modes.dryRun));
+    const effectiveDryRun = Boolean(
+      jobData.dryRun ?? (["manual", "DRY_RUN"].includes(project.autonomy) ? true : config.modes.dryRun),
+    );
+    const effectivePrOnly = project.autonomy === "AUTO_MERGE_IF_GREEN" ? true : prOnly;
+    const autoMerge = project.autonomy === "AUTO_MERGE_IF_GREEN" && !effectiveDryRun;
+    const effectiveCoAuthor =
+      config.git.coAuthor ||
+      (runData.owner?.name && runData.owner?.email ? `${runData.owner.name} <${runData.owner.email}>` : "");
     if (hydrated.githubToken && !secrets.includes(hydrated.githubToken)) {
       secrets.push(hydrated.githubToken);
       const updatedRedact = createRedactor(secrets);
@@ -188,6 +199,12 @@ export async function executeRun(jobData, deps = {}) {
     }
 
     const taskId = String(selectedTask.id ?? selectedTask._id ?? selectedTask.taskId);
+    steps.push({
+      name: LogSteps.PICK_TASK,
+      status: "DONE",
+      durationMs: Date.now() - pickStart,
+      detail: `Selected task ${taskId}: ${selectedTask.title || "Untitled"}`,
+    });
     await logger.emitEvent({
       runId,
       step: LogSteps.PICK_TASK,
@@ -231,6 +248,12 @@ export async function executeRun(jobData, deps = {}) {
       logger,
     });
 
+    steps.push({
+      name: LogSteps.CLONE_REPOSITORY,
+      status: "DONE",
+      durationMs: Date.now() - cloneStart,
+      detail: `Cloned ${baseBranch} at ${workspaceHandle.headSha}`,
+    });
     await logger.emitEvent({
       runId,
       step: LogSteps.CLONE_REPOSITORY,
@@ -260,6 +283,13 @@ export async function executeRun(jobData, deps = {}) {
       logger,
     });
 
+    collectedContextFiles = Array.isArray(contextData.selectedPaths) ? contextData.selectedPaths : [];
+    steps.push({
+      name: LogSteps.BUILD_CONTEXT,
+      status: "DONE",
+      durationMs: Date.now() - contextStart,
+      detail: `${collectedContextFiles.length} files (~${contextData.estimatedTokens} tokens)`,
+    });
     await logger.emitEvent({
       runId,
       step: LogSteps.BUILD_CONTEXT,
@@ -300,7 +330,16 @@ export async function executeRun(jobData, deps = {}) {
     });
 
     costCalculator.recordAttempt(0, initialPatch.usage, { model: initialPatch.model });
+    if (Array.isArray(initialPatch.warnings)) {
+      collectedWarnings.push(...initialPatch.warnings);
+    }
 
+    steps.push({
+      name: LogSteps.GENERATE_CODE,
+      status: "DONE",
+      durationMs: Date.now() - genStart,
+      detail: initialPatch.summary || "AI patch generated",
+    });
     await logger.emitEvent({
       runId,
       step: LogSteps.GENERATE_CODE,
@@ -336,6 +375,12 @@ export async function executeRun(jobData, deps = {}) {
       logger,
     });
 
+    steps.push({
+      name: LogSteps.APPLY_PATCH,
+      status: "DONE",
+      durationMs: Date.now() - patchStart,
+      detail: `Applied patch to ${appliedPatch.changedFiles.length} file(s)`,
+    });
     await logger.emitEvent({
       runId,
       step: LogSteps.APPLY_PATCH,
@@ -351,6 +396,7 @@ export async function executeRun(jobData, deps = {}) {
     await killSwitch.assertActive({ runId, projectId, project, signal });
 
     // 9 & 10. RUN_VERIFICATION -> RETRY_IF_FAILED
+    const verifyStart = Date.now();
     const retryOutcome = await executeWithRetry({
       runId,
       task: selectedTask,
@@ -379,6 +425,16 @@ export async function executeRun(jobData, deps = {}) {
       throw new WorkerError(ErrorCodes.TEST_FAILED, "Verification did not pass; blocking GitHub push");
     }
 
+    if (Array.isArray(retryOutcome.finalPatch?.warnings)) {
+      collectedWarnings.push(...retryOutcome.finalPatch.warnings);
+    }
+    steps.push({
+      name: LogSteps.VERIFY_CODE,
+      status: "DONE",
+      durationMs: Date.now() - verifyStart,
+      detail: `Verified with ${retryOutcome.retriesUsed} retry(s)`,
+    });
+
     await killSwitch.assertActive({ runId, projectId, project, signal });
 
     // 11. SECRET_SCAN on final diff before GitHub push
@@ -393,7 +449,7 @@ export async function executeRun(jobData, deps = {}) {
       step: LogSteps.PUSH_TO_GITHUB,
       status: "RUNNING",
       message: effectiveDryRun ? "Creating local branch & commit (DRY_RUN)" : "Creating branch, committing, and pushing to GitHub",
-      metadata: { dryRun: effectiveDryRun, prOnly },
+      metadata: { dryRun: effectiveDryRun, prOnly: effectivePrOnly },
     });
 
     const gitResult = await commitAndPushFn({
@@ -406,12 +462,18 @@ export async function executeRun(jobData, deps = {}) {
       githubToken,
       authorName: config.git.authorName,
       authorEmail: config.git.authorEmail,
-      coAuthor: config.git.coAuthor,
-      prOnly,
+      coAuthor: effectiveCoAuthor,
+      prOnly: effectivePrOnly,
       dryRun: effectiveDryRun,
       logger,
     });
 
+    steps.push({
+      name: LogSteps.PUSH_TO_GITHUB,
+      status: "DONE",
+      durationMs: Date.now() - pushStart,
+      detail: gitResult.branchName,
+    });
     await logger.emitEvent({
       runId,
       step: LogSteps.PUSH_TO_GITHUB,
@@ -455,11 +517,18 @@ export async function executeRun(jobData, deps = {}) {
       costSummary,
       githubToken,
       dryRun: effectiveDryRun,
+      autoMerge,
       octokitClient: deps.octokitClient,
       backendClient,
       logger,
     });
 
+    steps.push({
+      name: LogSteps.CREATE_PULL_REQUEST,
+      status: "DONE",
+      durationMs: Date.now() - prStart,
+      detail: effectiveDryRun ? "DRY_RUN skipped remote PR" : prResult.prUrl || `PR #${prResult.prNumber}`,
+    });
     await logger.emitEvent({
       runId,
       step: LogSteps.CREATE_PULL_REQUEST,
@@ -475,6 +544,19 @@ export async function executeRun(jobData, deps = {}) {
         dryRun: effectiveDryRun,
       },
     });
+
+    const rawDiff = retryOutcome.appliedPatch?.diff || "";
+    const diffStats = computeDiffStats(rawDiff, retryOutcome.appliedPatch?.changedFiles?.length || 0);
+    const checkOutputs = Array.isArray(retryOutcome.verification?.checks)
+      ? retryOutcome.verification.checks.map((c) => ({
+          name: c.name || "check",
+          status: c.status || "",
+          exitCode: typeof c.exitCode === "number" ? c.exitCode : null,
+          durationMs: typeof c.durationMs === "number" ? c.durationMs : null,
+          output: [c.stdout, c.stderr].filter(Boolean).join("\n").slice(0, 8000),
+        }))
+      : [];
+    const dedupedWarnings = [...new Set(collectedWarnings)];
 
     // 15. UPDATE_RUN_STATUS
     await costCalculator.reportToBackend(backendClient, runId).catch(() => {});
@@ -492,6 +574,16 @@ export async function executeRun(jobData, deps = {}) {
         dryRun: effectiveDryRun,
         costPaise: costSummary.metadataAvailable ? costSummary.totalCostPaise : undefined,
         cost: costSummary.metadataAvailable ? costSummary : undefined,
+        diff: rawDiff,
+        diffStats,
+        steps,
+        tokens: {
+          inputTokens: costSummary.inputTokens || 0,
+          outputTokens: costSummary.outputTokens || 0,
+        },
+        contextFiles: collectedContextFiles,
+        warnings: dedupedWarnings,
+        checkOutputs,
       },
       logger,
     );
@@ -520,14 +612,21 @@ export async function executeRun(jobData, deps = {}) {
     });
 
     if (!finalStatusSet) {
+      const telemetryOnFailure = {
+        errorCode: code,
+        steps,
+        contextFiles: collectedContextFiles,
+        warnings: [...new Set(collectedWarnings)],
+      };
       if (err?.details?.needsHuman) {
         // Already transitioned to NEEDS_HUMAN by retry engine
+        await safeUpdateRun(backendClient, runId, telemetryOnFailure, logger);
         finalStatusSet = true;
       } else if (code === ErrorCodes.RUN_CANCELLED || code === ErrorCodes.KILL_SWITCH_ACTIVE) {
         await safeUpdateRun(
           backendClient,
           runId,
-          { status: RunStatuses.CANCELLED, error: { code, message: safeMessage } },
+          { status: RunStatuses.CANCELLED, error: { code, message: safeMessage }, ...telemetryOnFailure },
           logger,
         );
         finalStatusSet = true;
@@ -535,7 +634,7 @@ export async function executeRun(jobData, deps = {}) {
         await safeUpdateRun(
           backendClient,
           runId,
-          { status: RunStatuses.FAILED, error: { code, message: safeMessage } },
+          { status: RunStatuses.FAILED, error: { code, message: safeMessage }, ...telemetryOnFailure },
           logger,
         );
         finalStatusSet = true;
@@ -562,6 +661,26 @@ export async function executeRun(jobData, deps = {}) {
       });
     }
   }
+}
+
+function computeDiffStats(diffText, fallbackFilesCount = 0) {
+  let additions = 0;
+  let deletions = 0;
+  let fileHeaders = 0;
+  for (const line of String(diffText || "").split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      fileHeaders += 1;
+    } else if (line.startsWith("+") && !line.startsWith("+++")) {
+      additions += 1;
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      deletions += 1;
+    }
+  }
+  return {
+    filesChanged: fileHeaders || fallbackFilesCount,
+    additions,
+    deletions,
+  };
 }
 
 async function safeUpdateRun(backendClient, runId, payload, logger) {

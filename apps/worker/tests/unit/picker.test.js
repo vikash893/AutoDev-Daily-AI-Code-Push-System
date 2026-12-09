@@ -100,4 +100,25 @@ describe("Task Picker", () => {
     expect(result.eligibleTasks.map((t) => t.taskId)).toEqual(["T-4", "T-3", "T-2"]);
     expect(result.skippedReasons).toContainEqual({ taskId: "T-5", reason: "BLOCKED_BY_DEPENDENCY" });
   });
+
+  it("skips future scheduledAt tasks and prioritizes earliest due task when respectSchedule is true", () => {
+    const now = new Date("2026-12-10T10:00:00Z");
+    const result = pickNextTask({
+      project: { id: "p1", isActive: true },
+      respectSchedule: true,
+      now,
+      tasks: [
+        { taskId: "T-1", status: "todo", priority: "low", scheduledAt: "2026-12-10T09:00:00Z" },
+        { taskId: "T-2", status: "todo", priority: "urgent", scheduledAt: "2026-12-10T09:30:00Z" },
+        { taskId: "T-3", status: "todo", priority: "urgent", scheduledAt: "2026-12-11T09:00:00Z" },
+      ],
+    });
+    expect(result.selectedTask?.taskId).toBe("T-1");
+    expect(result.eligibleTasks.map((t) => t.taskId)).toEqual(["T-1", "T-2"]);
+    expect(result.skippedReasons).toContainEqual({
+      taskId: "T-3",
+      reason: "SCHEDULED_FOR_FUTURE",
+      scheduledAt: "2026-12-11T09:00:00Z",
+    });
+  });
 });

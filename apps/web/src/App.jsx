@@ -3,8 +3,11 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   BarChart3,
+  Bell,
+  CheckCheck,
   CheckCircle2,
   Code2,
+  ExternalLink,
   FolderGit2,
   GitBranch,
   LayoutDashboard,
@@ -20,12 +23,19 @@ import RunLogDrawer from "./components/logs/RunLogDrawer.jsx";
 import { useAuth } from "./context/AuthContext.jsx";
 import AnalyticsPage from "./pages/AnalyticsPage.jsx";
 import AuthPage from "./pages/AuthPage.jsx";
+import LandingPage from "./pages/LandingPage.jsx";
 import OverviewPage from "./pages/OverviewPage.jsx";
 import ProjectsPage, { CreateProjectModal } from "./pages/ProjectsPage.jsx";
 import RunsPage from "./pages/RunsPage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
 import TasksPage from "./pages/TasksPage.jsx";
-import { getApiErrorMessage, projectsApi, runsApi, tasksApi } from "./services/api.js";
+import {
+  getApiErrorMessage,
+  notificationsApi,
+  projectsApi,
+  runsApi,
+  tasksApi,
+} from "./services/api.js";
 
 const NAVIGATION = [
   { label: "Overview", icon: LayoutDashboard },
@@ -38,6 +48,7 @@ const NAVIGATION = [
 
 export default function App() {
   const { user, loading: authLoading, logout } = useAuth();
+  const [unauthView, setUnauthView] = useState("landing");
   const [activePage, setActivePage] = useState("Overview");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
@@ -49,6 +60,20 @@ export default function App() {
   const [dataLoading, setDataLoading] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [activeRunId, setActiveRunId] = useState(null);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const loadNotifications = useCallback(async () => {
+    if (!user) return;
+    try {
+      const data = await notificationsApi.list();
+      setNotifications(data.notifications || []);
+      setUnreadCount(data.unreadCount || 0);
+    } catch {
+      // Ignore transient notification fetch failures
+    }
+  }, [user]);
 
   const loadWorkspaceData = useCallback(async () => {
     if (!user) return;
@@ -58,6 +83,7 @@ export default function App() {
       const projectList = projRes.projects || [];
       setProjects(projectList);
       setRuns(runRes.runs || []);
+      await loadNotifications();
 
       if (projectList.length > 0) {
         setSelectedProjectId((prev) =>
@@ -81,13 +107,37 @@ export default function App() {
     } finally {
       setDataLoading(false);
     }
-  }, [user]);
+  }, [user, loadNotifications]);
 
   useEffect(() => {
     if (user) {
       loadWorkspaceData();
     }
   }, [user, loadWorkspaceData]);
+
+  async function handleMarkAllRead() {
+    try {
+      await notificationsApi.markAllRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      setUnreadCount(0);
+    } catch {
+      // Ignore
+    }
+  }
+
+  async function handleNotificationClick(item) {
+    if (!item.read) {
+      notificationsApi.markRead(item.id || item._id).catch(() => {});
+      setNotifications((prev) =>
+        prev.map((n) => ((n.id || n._id) === (item.id || item._id) ? { ...n, read: true } : n)),
+      );
+      setUnreadCount((c) => Math.max(0, c - 1));
+    }
+    if (item.runId) {
+      setActiveRunId(item.runId);
+      setNotifOpen(false);
+    }
+  }
 
   if (authLoading) {
     return (
@@ -98,7 +148,22 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthPage />;
+    if (unauthView === "landing") {
+      return (
+        <LandingPage
+          onGetStarted={() => setUnauthView("auth")}
+          onSignIn={() => setUnauthView("auth")}
+        />
+      );
+    }
+    return (
+      <div>
+        <button className="back-landing-btn" onClick={() => setUnauthView("landing")}>
+          &larr; Back to Overview
+        </button>
+        <AuthPage />
+      </div>
+    );
   }
 
   const initials = (user.name || user.email || "AD")
@@ -204,6 +269,57 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            <div className="notif-wrapper">
+              <button
+                className="icon-button notif-btn"
+                onClick={() => setNotifOpen((o) => !o)}
+                aria-label="Notifications"
+                title="Notifications"
+              >
+                <Bell size={17} />
+                {unreadCount > 0 && <span className="notif-badge">{unreadCount}</span>}
+              </button>
+              {notifOpen && (
+                <div className="notif-dropdown panel">
+                  <div className="notif-head">
+                    <strong>Notifications</strong>
+                    {unreadCount > 0 && (
+                      <button className="link-btn" onClick={handleMarkAllRead}>
+                        <CheckCheck size={13} /> Mark all read
+                      </button>
+                    )}
+                  </div>
+                  {notifications.length === 0 ? (
+                    <p className="muted-text" style={{ padding: "12px 0", fontSize: 11 }}>
+                      No recent notifications.
+                    </p>
+                  ) : (
+                    <div className="notif-list">
+                      {notifications.slice(0, 12).map((n) => (
+                        <div
+                          key={n.id || n._id}
+                          className={`notif-item ${n.read ? "read" : "unread"}`}
+                          onClick={() => handleNotificationClick(n)}
+                        >
+                          <strong>{n.title}</strong>
+                          <p>{n.message}</p>
+                          {n.prUrl && (
+                            <a
+                              href={n.prUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              View PR <ExternalLink size={11} />
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <span className="topbar-date">{activePage}</span>
             <div className="topbar-user">{initials}</div>
           </div>

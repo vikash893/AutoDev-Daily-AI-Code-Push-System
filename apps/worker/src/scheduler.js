@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { loadConfig, extractConfiguredSecrets } from "./config.js";
 import { ErrorCodes, WorkerError } from "./errors.js";
+import { pickNextTask } from "./pipeline/picker.js";
 import { createRedisConnection } from "./queue.js";
 import { createBackendClient } from "./utils/backendClient.js";
 import { createLogger } from "./utils/logger.js";
@@ -226,7 +227,15 @@ export class WorkerScheduler {
     if (project.isActive === false || project.paused === true || project.isPaused === true) return false;
     const status = String(project.status || "").toUpperCase();
     if (status === "PAUSED" || status === "INACTIVE" || status === "ARCHIVED") return false;
-    return Boolean(project.cronExpression || project.schedule?.cron);
+    const hasScheduledTasks =
+      Array.isArray(project.tasks) &&
+      project.tasks.some((t) => String(t?.status || "").toLowerCase() === "todo" && t?.scheduledAt);
+    return Boolean(
+      project.cronExpression ||
+        project.schedule?.cron ||
+        (project.scheduleIntervalMinutes || 0) > 0 ||
+        hasScheduledTasks,
+    );
   }
 
   /**
@@ -267,6 +276,60 @@ export class WorkerScheduler {
     const cronExpr = project.cronExpression || project.schedule?.cron;
     const timeZone = project.timezone || project.schedule?.timezone || "UTC";
 
+    if (Array.isArray(project.tasks) && project.tasks.length > 0) {
+      const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+      const picked = pickNextTask({
+        tasks: project.tasks,
+        project,
+        activeRuns: project.activeRuns || [],
+        respectSchedule: true,
+        now,
+      });
+      const dueTask = picked.eligibleTasks.find(
+        (t) => t.scheduledAt && Number.isFinite(Date.parse(t.scheduledAt)) && Date.parse(t.scheduledAt) <= nowMs,
+      );
+      if (dueTask) {
+        const dueTaskId = String(dueTask.taskId || dueTask.code || dueTask.id || dueTask._id || "");
+        const taskSlot = `task:${dueTaskId}:${dueTask.scheduledAt}`;
+        const claimedTask = await this.claimScheduleSlot(projectId, taskSlot, 86_400_000);
+        if (claimedTask) {
+          this.activeTriggers += 1;
+          try {
+            let result;
+            if (this.onTriggerRun) {
+              result = await this.onTriggerRun(project, {
+                slot: taskSlot,
+                timeZone,
+                taskId: dueTaskId,
+              });
+            } else {
+              result = await this.backendClient.enqueueRun({
+                projectId,
+                taskId: dueTaskId,
+                trigger: "schedule",
+                scheduledSlot: taskSlot,
+                timeZone,
+              });
+            }
+            this.logger.info("Scheduled time-bound task triggered for project", {
+              projectId,
+              taskId: dueTaskId,
+              slot: taskSlot,
+              timeZone,
+            });
+            return { triggered: true, slot: taskSlot, taskId: dueTaskId, result };
+          } finally {
+            this.activeTriggers = Math.max(0, this.activeTriggers - 1);
+          }
+        }
+        return { triggered: false, reason: "ALREADY_SCHEDULED_FOR_SLOT" };
+      }
+    }
+
+    if (!cronExpr) {
+      return { triggered: false, reason: "NOT_DUE" };
+    }
+
     const { matches, zoned } = matchesCronInTimezone(cronExpr, now, timeZone);
     let targetSlot = matches ? zoned.slotKey : null;
 
@@ -294,7 +357,7 @@ export class WorkerScheduler {
       } else {
         result = await this.backendClient.enqueueRun({
           projectId,
-          trigger: "SCHEDULED",
+          trigger: "schedule",
           scheduledSlot: targetSlot,
           timeZone,
         });

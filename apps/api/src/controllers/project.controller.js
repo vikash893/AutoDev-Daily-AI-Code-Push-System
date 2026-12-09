@@ -4,8 +4,13 @@ import { Run } from "../models/Run.js";
 import { Task } from "../models/Task.js";
 import { Lock } from "../models/Lock.js";
 import { RunLog } from "../models/RunLog.js";
-import { ownedProject } from "../services/project.service.js";
-import { getUserGithubToken, validateRepository } from "../services/github.service.js";
+import { User } from "../models/User.js";
+import { accessibleProject, ownedProject } from "../services/project.service.js";
+import {
+  getUserGithubToken,
+  syncProjectPullRequests,
+  validateRepository,
+} from "../services/github.service.js";
 import { decryptToken, encryptToken } from "../utils/tokens.js";
 import { HttpError } from "../utils/http-error.js";
 
@@ -29,12 +34,70 @@ export async function createProject(request, response) {
 }
 
 export async function listProjects(request, response) {
-  const projects = await Project.find({ ownerId: request.user.id }).sort({ createdAt: -1 });
+  const filter =
+    request.user.role === "admin" && request.query.scope === "all"
+      ? {}
+      : { $or: [{ ownerId: request.user.id }, { reviewers: request.user.id }] };
+  const projects = await Project.find(filter)
+    .populate("reviewers", "name email")
+    .sort({ createdAt: -1 });
   response.json({ projects });
 }
 
 export async function getProject(request, response) {
-  response.json({ project: await ownedProject(request.params.id, request.user.id) });
+  const { project, accessRole } = await accessibleProject(request.params.id, request.user);
+  await project.populate("reviewers", "name email");
+  response.json({ project, accessRole });
+}
+
+export async function pauseProject(request, response) {
+  const project =
+    request.user.role === "admin"
+      ? (await accessibleProject(request.params.id, request.user)).project
+      : await ownedProject(request.params.id, request.user.id);
+  project.isActive = false;
+  await project.save();
+  response.json({ project });
+}
+
+export async function resumeProject(request, response) {
+  const project =
+    request.user.role === "admin"
+      ? (await accessibleProject(request.params.id, request.user)).project
+      : await ownedProject(request.params.id, request.user.id);
+  project.isActive = true;
+  await project.save();
+  response.json({ project });
+}
+
+export async function inviteReviewer(request, response) {
+  const project = await ownedProject(request.params.id, request.user.id);
+  const email = request.validated.email.toLowerCase();
+  const reviewer = await User.findOne({ email });
+  if (!reviewer) {
+    throw new HttpError(404, "No AutoDev user found with that email");
+  }
+  if (String(reviewer._id) === String(project.ownerId)) {
+    throw new HttpError(400, "Project owner already has full access");
+  }
+  const already = (project.reviewers || []).some((id) => String(id) === String(reviewer._id));
+  if (!already) {
+    project.reviewers = [...(project.reviewers || []), reviewer._id];
+    await project.save();
+  }
+  await project.populate("reviewers", "name email");
+  response.json({
+    project,
+    reviewer: { id: String(reviewer._id), name: reviewer.name, email: reviewer.email },
+  });
+}
+
+export async function syncPrs(request, response) {
+  const { project } = await accessibleProject(request.params.id, request.user, {
+    includeToken: true,
+  });
+  const result = await syncProjectPullRequests(project);
+  response.json(result);
 }
 
 export async function updateProject(request, response) {

@@ -15,6 +15,7 @@ import {
   generateProjectTasks,
   importProjectTasks,
   listTasks,
+  syncProjectTasks,
   updateProjectTask,
 } from "../controllers/task.controller.js";
 
@@ -23,6 +24,7 @@ taskRoutes.use(authenticate);
 taskRoutes.get("/:id/tasks/export", asyncHandler(exportTasks));
 taskRoutes.post("/:id/tasks/import", validate(tasksImportSchema), asyncHandler(importProjectTasks));
 taskRoutes.post("/:id/tasks/generate", validate(taskGenerationSchema), asyncHandler(generateProjectTasks));
+taskRoutes.post("/:id/tasks/sync", asyncHandler(syncProjectTasks));
 taskRoutes.get("/:id/tasks", asyncHandler(listTasks));
 taskRoutes.put("/:id/tasks", validate(tasksImportSchema), asyncHandler(importProjectTasks));
 taskRoutes.post("/:id/tasks", validate(taskCreateSchema), asyncHandler(createProjectTask));

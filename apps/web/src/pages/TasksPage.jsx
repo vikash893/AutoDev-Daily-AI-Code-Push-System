@@ -1,10 +1,37 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, ExternalLink, Play, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
+import {
+  CalendarClock,
+  Download,
+  ExternalLink,
+  FileCode2,
+  GitPullRequest,
+  Play,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import toast from "react-hot-toast";
 import { statusClass } from "../components/logs/RunLogDrawer.jsx";
-import { getApiErrorMessage, runsApi, tasksApi } from "../services/api.js";
+import { getApiErrorMessage, projectsApi, runsApi, tasksApi } from "../services/api.js";
 
-const STATUS_TABS = ["all", "backlog", "todo", "in_progress", "in_review", "needs_human", "done"];
+const STATUS_TABS = ["all", "backlog", "todo", "in_progress", "in_review", "needs_human", "blocked", "done"];
+
+function getEligibilityHint(task, allTasks) {
+  if (task.status === "done") return "Merged & Done";
+  if (task.status === "in_review") return "Awaiting PR merge";
+  if (task.status === "needs_human") return "Max retries exceeded — human check needed";
+  if (task.status === "blocked") return "Blocked";
+  const doneSet = new Set(allTasks.filter((t) => t.status === "done").map((t) => t.taskId));
+  const pendingDeps = (task.dependsOn || []).filter((dep) => !doneSet.has(dep));
+  if (pendingDeps.length > 0) return `Waiting on ${pendingDeps.join(", ")}`;
+  if (task.scheduledAt && Date.parse(task.scheduledAt) > Date.now()) {
+    return `Scheduled for ${new Date(task.scheduledAt).toLocaleString()}`;
+  }
+  return "";
+}
 
 export default function TasksPage({ projects, selectedProjectId, onSelectProject, onOpenRun, onRefreshRuns }) {
   const [tasks, setTasks] = useState([]);
@@ -13,6 +40,7 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
   const [createOpen, setCreateOpen] = useState(false);
   const [generateOpen, setGenerateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const [newTask, setNewTask] = useState({
     taskId: "",
@@ -22,9 +50,18 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
     priority: "normal",
     dependsOnText: "",
     filesHintText: "",
+    scheduledAt: "",
     status: "todo",
   });
   const [aiPrompt, setAiPrompt] = useState("");
+  const [scheduleMode, setScheduleMode] = useState("daily");
+  const [taskCount, setTaskCount] = useState(5);
+  const [dailyTime, setDailyTime] = useState("09:00");
+  const [intervalMinutes, setIntervalMinutes] = useState(30);
+  const [startAt, setStartAt] = useState("");
+  const [endAt, setEndAt] = useState("");
+  const [timezone, setTimezone] = useState("Asia/Kolkata");
+  const [syncToRepo, setSyncToRepo] = useState(true);
   const [importJson, setImportJson] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -75,6 +112,7 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
         priority: newTask.priority,
         dependsOn,
         filesHint,
+        ...(newTask.scheduledAt ? { scheduledAt: new Date(newTask.scheduledAt).toISOString() } : {}),
         status: newTask.status,
       };
       await tasksApi.create(activeProjectId, payload);
@@ -88,6 +126,7 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
         priority: "normal",
         dependsOnText: "",
         filesHintText: "",
+        scheduledAt: "",
         status: "todo",
       });
       await fetchTasks();
@@ -102,15 +141,70 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
     e.preventDefault();
     setBusy(true);
     try {
-      const data = await tasksApi.generate(activeProjectId, aiPrompt);
-      toast.success(`AI generated ${data.tasks?.length || 0} tasks`);
+      const schedule = {
+        mode: scheduleMode,
+        taskCount: Number(taskCount) || 5,
+        totalDays: Number(taskCount) || 5,
+        timezone: timezone.trim() || "Asia/Kolkata",
+        ...(scheduleMode === "daily" ? { dailyTime } : {}),
+        ...(scheduleMode === "interval" ? { intervalMinutes: Number(intervalMinutes) || 30 } : {}),
+        ...(startAt ? { startAt: new Date(startAt).toISOString() } : {}),
+        ...(endAt ? { endAt: new Date(endAt).toISOString() } : {}),
+      };
+      const data = await tasksApi.generate(activeProjectId, {
+        prompt: aiPrompt,
+        schedule,
+        syncToRepo,
+      });
+      const msg = data.repoSync
+        ? `Generated ${data.tasks?.length || 0} time-bound tasks & synced tasks.json to GitHub`
+        : `Generated ${data.tasks?.length || 0} time-bound tasks`;
+      toast.success(msg);
       setGenerateOpen(false);
       setAiPrompt("");
       await fetchTasks();
+      onRefreshRuns?.();
     } catch (err) {
       toast.error(getApiErrorMessage(err, "AI task generation failed"));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleSyncToRepo() {
+    setBusy(true);
+    try {
+      const res = await tasksApi.sync(activeProjectId);
+      toast.success(`Committed ${res.repoSync?.path || "tasks.json"} to ${res.repoSync?.branch || "repo"}`);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to sync tasks.json to GitHub"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncPrs() {
+    setBusy(true);
+    try {
+      const res = await projectsApi.syncPrs(activeProjectId);
+      toast.success(`Synced ${res.checked || 0} open PR(s); updated ${res.updated || 0}`);
+      await fetchTasks();
+      onRefreshRuns?.();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to sync PR statuses"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRunNextEligible() {
+    try {
+      const data = await runsApi.create(activeProjectId, { trigger: "manual" });
+      toast.success(`Queued run for next eligible task (${data.run.taskId})`);
+      onRefreshRuns?.();
+      onOpenRun?.(data.run.id);
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "No eligible task to run"));
     }
   }
 
@@ -207,8 +301,20 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
             )}
           </select>
 
+          <button className="primary-button" disabled={!activeProjectId || busy} onClick={handleRunNextEligible}>
+            <Play size={15} /> Run Next Eligible
+          </button>
           <button className="secondary-button" disabled={!activeProjectId} onClick={() => setGenerateOpen(true)}>
-            <Sparkles size={15} /> AI Generate
+            <Sparkles size={15} /> Gemini Time-Bound Split
+          </button>
+          <button className="secondary-button" disabled={!activeProjectId || busy} onClick={handleSyncToRepo}>
+            <GitPullRequest size={15} /> Sync tasks.json
+          </button>
+          <button className="secondary-button" disabled={!activeProjectId || busy} onClick={handleSyncPrs}>
+            <RefreshCw size={15} /> Sync PRs
+          </button>
+          <button className="secondary-button" disabled={!activeProjectId} onClick={() => setPreviewOpen(true)}>
+            <FileCode2 size={15} /> Preview JSON
           </button>
           <button className="secondary-button" disabled={!activeProjectId} onClick={() => setImportOpen(true)}>
             <Upload size={15} /> Import
@@ -253,7 +359,8 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
               <thead>
                 <tr>
                   <th>ID</th>
-                  <th>Task</th>
+                  <th>Task &amp; Eligibility</th>
+                  <th>Schedule</th>
                   <th>Priority</th>
                   <th>Status</th>
                   <th>Dependencies</th>
@@ -261,53 +368,80 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
                 </tr>
               </thead>
               <tbody>
-                {visibleTasks.map((task) => (
-                  <tr key={task.id || task.taskId}>
-                    <td className="run-id">{task.taskId}</td>
-                    <td>
-                      <span className="task-name">{task.title}</span>
-                      <span className="project-name">{task.description.slice(0, 120)}</span>
-                      {task.prUrl && (
-                        <a className="inline-pr-link" href={task.prUrl} target="_blank" rel="noreferrer">
-                          PR #{task.prNumber || ""} <ExternalLink size={11} />
-                        </a>
-                      )}
-                    </td>
-                    <td>
-                      <span className={`priority-pill ${task.priority}`}>{task.priority}</span>
-                    </td>
-                    <td>
-                      <select
-                        className={`inline-status ${statusClass(task.status)}`}
-                        value={task.status}
-                        onChange={(e) => handleStatusChange(task, e.target.value)}
-                      >
-                        <option value="backlog">backlog</option>
-                        <option value="todo">todo</option>
-                        <option value="in_progress">in_progress</option>
-                        <option value="in_review">in_review</option>
-                        <option value="needs_human">needs_human</option>
-                        <option value="done">done</option>
-                      </select>
-                    </td>
-                    <td>{task.dependsOn?.length ? task.dependsOn.join(", ") : "—"}</td>
-                    <td>
-                      <div className="row-actions">
-                        <button
-                          className="primary-button small"
-                          onClick={() => handleRunTask(task)}
-                          disabled={task.status === "done"}
-                          title="Queue autonomous run"
+                {visibleTasks.map((task) => {
+                  const hint = getEligibilityHint(task, tasks);
+                  return (
+                    <tr key={task.id || task.taskId}>
+                      <td className="run-id">
+                        {task.taskId}
+                        {task.dayNumber != null && (
+                          <div className="muted-text" style={{ fontSize: 10 }}>
+                            Day {task.dayNumber}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span className="task-name">{task.title}</span>
+                        <span className="project-name">{task.description.slice(0, 120)}</span>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+                          {task.prUrl && (
+                            <a className="inline-pr-link" href={task.prUrl} target="_blank" rel="noreferrer">
+                              PR #{task.prNumber || ""} <ExternalLink size={11} />
+                            </a>
+                          )}
+                          {hint && (
+                            <span className="hint-badge" title={hint}>
+                              {hint}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        {task.scheduledAt ? (
+                          <span className="schedule-chip">
+                            <CalendarClock size={12} /> {new Date(task.scheduledAt).toLocaleString()}
+                          </span>
+                        ) : (
+                          <span className="muted-text">Unscheduled</span>
+                        )}
+                      </td>
+                      <td>
+                        <span className={`priority-pill ${task.priority}`}>{task.priority}</span>
+                      </td>
+                      <td>
+                        <select
+                          className={`inline-status ${statusClass(task.status)}`}
+                          value={task.status}
+                          onChange={(e) => handleStatusChange(task, e.target.value)}
                         >
-                          <Play size={13} /> Run
-                        </button>
-                        <button className="danger-button small" onClick={() => handleDelete(task)} title="Delete task">
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          <option value="backlog">backlog</option>
+                          <option value="todo">todo</option>
+                          <option value="in_progress">in_progress</option>
+                          <option value="in_review">in_review</option>
+                          <option value="needs_human">needs_human</option>
+                          <option value="blocked">blocked</option>
+                          <option value="done">done</option>
+                        </select>
+                      </td>
+                      <td>{task.dependsOn?.length ? task.dependsOn.join(", ") : "—"}</td>
+                      <td>
+                        <div className="row-actions">
+                          <button
+                            className="primary-button small"
+                            onClick={() => handleRunTask(task)}
+                            disabled={task.status === "done"}
+                            title="Queue autonomous run"
+                          >
+                            <Play size={13} /> Run
+                          </button>
+                          <button className="danger-button small" onClick={() => handleDelete(task)} title="Delete task">
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -395,6 +529,14 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
                   />
                 </label>
               </div>
+              <label>
+                <span>Scheduled PR Target Time (optional)</span>
+                <input
+                  type="datetime-local"
+                  value={newTask.scheduledAt}
+                  onChange={(e) => setNewTask({ ...newTask, scheduledAt: e.target.value })}
+                />
+              </label>
               <div className="modal-actions">
                 <button type="button" className="secondary-button" onClick={() => setCreateOpen(false)}>
                   Cancel
@@ -410,11 +552,11 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
 
       {generateOpen && (
         <div className="modal-backdrop" onClick={() => setGenerateOpen(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <h2>AI Generate Backlog</h2>
-                <p>Describe your feature or milestone; apps/ai will generate structured tasks.</p>
+                <h2>Gemini Time-Bound Task Divider</h2>
+                <p>Divide a main task into time-bound subtasks so AutoDev opens PRs according to your schedule.</p>
               </div>
               <button className="icon-button" onClick={() => setGenerateOpen(false)}>
                 <X size={18} />
@@ -422,24 +564,157 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
             </div>
             <form onSubmit={handleGenerateTasks} className="modal-form">
               <label>
-                <span>Feature Prompt</span>
+                <span>Main Task / Project Milestone</span>
                 <textarea
                   required
                   rows={4}
-                  placeholder="Add JWT authentication, rate limiting, and unit tests..."
+                  placeholder="Build user authentication, RBAC roles, audit logs, and test suite..."
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
                 />
+              </label>
+              <div className="form-grid-3">
+                <label>
+                  <span>Schedule Mode</span>
+                  <select value={scheduleMode} onChange={(e) => setScheduleMode(e.target.value)}>
+                    <option value="daily">Daily (1 task / day)</option>
+                    <option value="interval">Interval (every N min)</option>
+                    <option value="window">Fixed Start-End Window</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Subtask Count</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={taskCount}
+                    onChange={(e) => setTaskCount(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>Timezone</span>
+                  <input
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                    placeholder="Asia/Kolkata"
+                  />
+                </label>
+              </div>
+              {scheduleMode === "daily" && (
+                <div className="form-grid-2">
+                  <label>
+                    <span>Daily Run Time (HH:MM)</span>
+                    <input
+                      type="time"
+                      value={dailyTime}
+                      onChange={(e) => setDailyTime(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>First Day Start (optional)</span>
+                    <input
+                      type="datetime-local"
+                      value={startAt}
+                      onChange={(e) => setStartAt(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+              {scheduleMode === "interval" && (
+                <div className="form-grid-2">
+                  <label>
+                    <span>Interval Between PRs (minutes)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10080}
+                      value={intervalMinutes}
+                      onChange={(e) => setIntervalMinutes(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>First Subtask Start (optional)</span>
+                    <input
+                      type="datetime-local"
+                      value={startAt}
+                      onChange={(e) => setStartAt(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+              {scheduleMode === "window" && (
+                <div className="form-grid-2">
+                  <label>
+                    <span>Window Start</span>
+                    <input
+                      required
+                      type="datetime-local"
+                      value={startAt}
+                      onChange={(e) => setStartAt(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>Window End</span>
+                    <input
+                      required
+                      type="datetime-local"
+                      value={endAt}
+                      onChange={(e) => setEndAt(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={syncToRepo}
+                  onChange={(e) => setSyncToRepo(e.target.checked)}
+                />
+                <span>Commit updated tasks.json to GitHub repository automatically</span>
               </label>
               <div className="modal-actions">
                 <button type="button" className="secondary-button" onClick={() => setGenerateOpen(false)}>
                   Cancel
                 </button>
                 <button type="submit" className="primary-button" disabled={busy}>
-                  <Sparkles size={15} /> {busy ? "Generating..." : "Generate Tasks"}
+                  <Sparkles size={15} /> {busy ? "Dividing with Gemini..." : "Generate Time-Bound Plan"}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {previewOpen && (
+        <div className="modal-backdrop" onClick={() => setPreviewOpen(false)}>
+          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2>tasks.json Preview</h2>
+                <p>Live JSON representation synced to your repository tasks file.</p>
+              </div>
+              <button className="icon-button" onClick={() => setPreviewOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <pre className="json-preview">
+              {JSON.stringify(
+                {
+                  tasks: tasks.map((t) => ({
+                    taskId: t.taskId,
+                    title: t.title,
+                    status: t.status,
+                    priority: t.priority,
+                    dayNumber: t.dayNumber ?? null,
+                    scheduledAt: t.scheduledAt || null,
+                    dependsOn: t.dependsOn || [],
+                  })),
+                },
+                null,
+                2,
+              )}
+            </pre>
           </div>
         </div>
       )}

@@ -21,7 +21,8 @@
     "build": "npm run build --workspace @autodev/web",
     "test": "npm run test --workspaces --if-present",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "seed": "npm run seed --workspace @autodev/api"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

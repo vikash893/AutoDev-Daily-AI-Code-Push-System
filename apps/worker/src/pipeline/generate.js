@@ -52,6 +52,7 @@ const aiResponseSchema = z
     usage: usageSchema.nullable().optional(),
     model: z.string().optional(),
     provider: z.string().optional(),
+    warnings: z.array(z.string()).optional(),
   })
   .passthrough()
   .refine((data) => Boolean(data.patch || data.operations), {
@@ -94,6 +95,7 @@ export function validateAiPatchResponse(rawResponse) {
     usage: parsed.data.usage ?? null,
     model: parsed.data.model ?? null,
     provider: parsed.data.provider ?? null,
+    warnings: parsed.data.warnings ?? [],
   };
 }
 

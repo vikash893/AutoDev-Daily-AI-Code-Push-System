@@ -14,8 +14,46 @@ export async function createRun(project, { taskId, trigger }) {
   if (config?.killSwitch) throw new HttpError(503, "Run creation is disabled by the administrator");
   const activeRuns = await Run.countDocuments({ status: { $in: ["queued", "running"] } });
   if (activeRuns >= (config?.maxActiveRuns || 25)) throw new HttpError(429, "Maximum active run limit reached");
-  const task = await Task.findOne({ projectId: project.id, taskId });
-  if (!task) throw new HttpError(404, "Task not found");
+
+  if (project.dailyBudgetPaise > 0) {
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
+    const todaySpend = await Run.aggregate([
+      { $match: { projectId: project._id, createdAt: { $gte: startOfDay } } },
+      { $group: { _id: null, total: { $sum: "$costPaise" } } },
+    ]);
+    const spentPaise = todaySpend?.[0]?.total || 0;
+    if (spentPaise >= project.dailyBudgetPaise) {
+      throw new HttpError(429, `Daily AI budget (${project.dailyBudgetPaise} paise) reached for project`);
+    }
+  }
+
+  let task = null;
+  if (taskId) {
+    task = await Task.findOne({ projectId: project.id, taskId });
+    if (!task) throw new HttpError(404, "Task not found");
+  } else {
+    const allTasks = await Task.find({ projectId: project.id }).sort({ createdAt: 1 }).lean();
+    const doneIds = new Set(allTasks.filter((t) => t.status === "done").map((t) => t.taskId));
+    const priorityRank = { urgent: 3, high: 2, normal: 1, low: 0 };
+    const nowMs = Date.now();
+    const eligible = allTasks.filter((t) => {
+      if (t.status !== "todo") return false;
+      if (t.scheduledAt && new Date(t.scheduledAt).getTime() > nowMs) return false;
+      if ((t.dependsOn || []).some((dep) => !doneIds.has(dep))) return false;
+      return true;
+    });
+    eligible.sort((a, b) => {
+      const aDue = a.scheduledAt ? new Date(a.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
+      const bDue = b.scheduledAt ? new Date(b.scheduledAt).getTime() : Number.MAX_SAFE_INTEGER;
+      if (aDue !== bDue) return aDue - bDue;
+      return (priorityRank[b.priority] ?? 0) - (priorityRank[a.priority] ?? 0);
+    });
+    task = eligible[0] ? await Task.findById(eligible[0]._id) : null;
+    if (!task) throw new HttpError(404, "No eligible todo task found for project");
+  }
+
+  const resolvedTaskId = task.taskId;
   const blocked = task.dependsOn.length
     ? await Task.countDocuments({
       projectId: project.id,
@@ -25,7 +63,7 @@ export async function createRun(project, { taskId, trigger }) {
     : 0;
   if (blocked) throw new HttpError(409, "Task dependencies must be completed before starting this run");
 
-  const run = await Run.create({ projectId: project.id, taskId, trigger, status: "queued" });
+  const run = await Run.create({ projectId: project.id, taskId: resolvedTaskId, trigger, status: "queued" });
   try {
     const expiresAt = new Date(Date.now() + (project.timeoutSec + 300) * 1000);
     await Lock.create({ projectId: project.id, runId: run.id, expiresAt });
@@ -83,7 +121,23 @@ export async function adminStats() {
     Run.aggregate([{ $group: { _id: null, total: { $sum: "$costPaise" } } }]),
   ]);
   const totalCostPaise = costAgg?.[0]?.total || 0;
-  return { users, projects, tasks, runs, activeRuns, succeededRuns, failedRuns, totalCostPaise };
+  let queueCounts = { waiting: 0, active: 0, delayed: 0, failed: 0, completed: 0 };
+  try {
+    queueCounts = await getRunQueue().getJobCounts("waiting", "active", "delayed", "failed", "completed");
+  } catch {
+    // Redis may be offline during unit tests
+  }
+  return {
+    users,
+    projects,
+    tasks,
+    runs,
+    activeRuns,
+    succeededRuns,
+    failedRuns,
+    totalCostPaise,
+    queueCounts,
+  };
 }
 
 export async function globalLimits() {

@@ -11,12 +11,24 @@ async function postAi(path, body) {
       method: "POST",
       headers,
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(90000),
     });
   } catch {
     throw new HttpError(502, "AI service is unavailable");
   }
-  if (!response.ok) throw new HttpError(502, `AI service returned HTTP ${response.status}`);
+  if (!response.ok) {
+    let errDetail = "";
+    try {
+      const errJson = await response.json();
+      errDetail = errJson?.error?.message || "";
+    } catch {
+      errDetail = "";
+    }
+    throw new HttpError(
+      response.status === 503 ? 503 : 502,
+      errDetail || `AI service returned HTTP ${response.status}`,
+    );
+  }
   try {
     return await response.json();
   } catch {
@@ -24,14 +36,18 @@ async function postAi(path, body) {
   }
 }
 
-export function generateBacklog({ project, prompt }) {
+export function generateBacklog({ project, prompt, schedule, apiKey }) {
   return postAi("/api/v1/tasks/generate", {
     prompt,
+    ...(schedule ? { schedule } : {}),
+    ...(apiKey ? { apiKey } : {}),
+    ...(project.model && project.model !== "default" ? { model: project.model } : {}),
     project: {
       projectName: project.projectName,
       repoOwner: project.repoOwner,
       repoName: project.repoName,
       baseBranch: project.baseBranch,
+      conventions: project.conventions || "",
     },
   });
 }

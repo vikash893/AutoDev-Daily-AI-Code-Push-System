@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, GitBranch, KeyRound, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CheckCircle2, GitBranch, KeyRound, ShieldAlert, Sparkles } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "../context/AuthContext.jsx";
-import { adminApi, getApiErrorMessage, githubApi } from "../services/api.js";
+import { adminApi, authApi, getApiErrorMessage, githubApi } from "../services/api.js";
 
 export default function SettingsPage() {
   const { user, refreshUser } = useAuth();
   const [token, setToken] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [repos, setRepos] = useState([]);
+  const [geminiKey, setGeminiKey] = useState("");
+  const [savingAiKey, setSavingAiKey] = useState(false);
 
   const [adminStats, setAdminStats] = useState(null);
   const [limits, setLimits] = useState(null);
+  const [adminProjects, setAdminProjects] = useState([]);
   const [savingLimits, setSavingLimits] = useState(false);
 
   const loadGithubRepos = useCallback(async () => {
@@ -26,9 +29,14 @@ export default function SettingsPage() {
   const loadAdmin = useCallback(async () => {
     if (user?.role !== "admin") return;
     try {
-      const [s, l] = await Promise.all([adminApi.stats(), adminApi.limits()]);
+      const [s, l, p] = await Promise.all([
+        adminApi.stats(),
+        adminApi.limits(),
+        adminApi.listProjects(),
+      ]);
       setAdminStats(s.stats);
       setLimits(l.limits);
+      setAdminProjects(p.projects || []);
     } catch {
       // Ignore if admin data unavailable
     }
@@ -54,6 +62,31 @@ export default function SettingsPage() {
       toast.error(getApiErrorMessage(err, "Failed to connect GitHub"));
     } finally {
       setConnecting(false);
+    }
+  }
+
+  async function handleSaveGeminiKey(e) {
+    e.preventDefault();
+    setSavingAiKey(true);
+    try {
+      await authApi.saveAiKey(geminiKey.trim());
+      setGeminiKey("");
+      await refreshUser();
+      toast.success("Gemini API key encrypted and stored securely");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to save Gemini API key"));
+    } finally {
+      setSavingAiKey(false);
+    }
+  }
+
+  async function handleToggleAdminProject(proj) {
+    try {
+      await adminApi.updateProject(proj.id, { isActive: !proj.isActive });
+      toast.success(proj.isActive ? `Paused ${proj.projectName}` : `Resumed ${proj.projectName}`);
+      await loadAdmin();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to update project"));
     }
   }
 
@@ -143,11 +176,34 @@ export default function SettingsPage() {
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h3>Account</h3>
-              <span>Authenticated session profile</span>
+              <h3>Gemini AI Integration</h3>
+              <span>Encrypted AES-256-GCM on API server — never exposed to sandboxed workers</span>
             </div>
+            <span className={`status ${user?.aiKeyConfigured ? "success" : "running"}`}>
+              <i /> {user?.aiKeyConfigured ? "Configured" : "Not Set"}
+            </span>
           </div>
-          <div className="account-details">
+
+          <form onSubmit={handleSaveGeminiKey} className="modal-form">
+            <label>
+              <span>Google Gemini API Key</span>
+              <input
+                type="password"
+                required
+                minLength={10}
+                placeholder="AIzaSy..."
+                value={geminiKey}
+                onChange={(e) => setGeminiKey(e.target.value)}
+              />
+            </label>
+            <div className="modal-actions">
+              <button type="submit" className="primary-button" disabled={savingAiKey}>
+                <Sparkles size={15} /> {savingAiKey ? "Saving..." : "Save Gemini API Key"}
+              </button>
+            </div>
+          </form>
+
+          <div className="account-details" style={{ marginTop: 18 }}>
             <div>
               <span className="muted-text">Name</span>
               <strong>{user?.name}</strong>
@@ -195,6 +251,11 @@ export default function SettingsPage() {
               <span>Succeeded: {adminStats.succeededRuns ?? 0}</span>
               <span>Failed: {adminStats.failedRuns}</span>
               <span>Total Cost: {adminStats.totalCostPaise ?? 0} p</span>
+              {adminStats.queueCounts && (
+                <span>
+                  Queue: {adminStats.queueCounts.waiting ?? 0} waiting / {adminStats.queueCounts.active ?? 0} active
+                </span>
+              )}
             </div>
           )}
 
@@ -232,6 +293,58 @@ export default function SettingsPage() {
               </button>
             </div>
           </form>
+
+          {adminProjects.length > 0 && (
+            <div style={{ marginTop: 22 }}>
+              <h4 style={{ marginBottom: 10 }}>All Projects Health ({adminProjects.length})</h4>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Project</th>
+                      <th>Owner</th>
+                      <th>Tasks</th>
+                      <th>Active Runs</th>
+                      <th>Today Spend</th>
+                      <th>Status</th>
+                      <th>Control</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {adminProjects.map((p) => (
+                      <tr key={p.id}>
+                        <td>
+                          <strong>{p.projectName}</strong>
+                          <div className="muted-text" style={{ fontSize: 10 }}>
+                            {p.repoOwner}/{p.repoName}
+                          </div>
+                        </td>
+                        <td>{p.owner ? `${p.owner.name} (${p.owner.email})` : "—"}</td>
+                        <td>{p.taskCount}</td>
+                        <td>{p.activeRuns}</td>
+                        <td>
+                          {p.todayCostPaise} / {p.dailyBudgetPaise ?? 5000} p
+                        </td>
+                        <td>
+                          <span className={`status ${p.isActive ? "success" : "failed"}`}>
+                            <i /> {p.isActive ? "active" : "paused"}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            className="secondary-button small"
+                            onClick={() => handleToggleAdminProject(p)}
+                          >
+                            {p.isActive ? "Pause" : "Resume"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </section>
       )}
     </div>

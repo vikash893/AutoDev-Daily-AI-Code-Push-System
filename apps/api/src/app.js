@@ -10,6 +10,7 @@ import { runRoutes } from "./routes/run.routes.js";
 import { adminRoutes } from "./routes/admin.routes.js";
 import { internalRoutes } from "./routes/internal.routes.js";
 import { webhookRoutes } from "./routes/webhook.routes.js";
+import { notificationRoutes } from "./routes/notification.routes.js";
 import { errorHandler, notFound } from "./middleware/error.middleware.js";
 
 const app = express();
@@ -44,6 +45,7 @@ app.get("/health", (_request, response) => {
 });
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/github", githubRoutes);
+app.use("/api/v1/notifications", notificationRoutes);
 app.use("/api/v1/projects", projectRoutes);
 app.use("/api/v1/projects", taskRoutes);
 app.use("/api/v1", runRoutes);

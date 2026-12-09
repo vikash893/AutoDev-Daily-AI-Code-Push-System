@@ -59,6 +59,13 @@ export const authApi = {
   register: (payload) => http.post("/api/v1/auth/register", payload).then((r) => r.data),
   login: (payload) => http.post("/api/v1/auth/login", payload).then((r) => r.data),
   me: () => http.get("/api/v1/auth/me").then((r) => r.data),
+  saveAiKey: (apiKey) => http.post("/api/v1/auth/ai-key", { apiKey }).then((r) => r.data),
+};
+
+export const notificationsApi = {
+  list: () => http.get("/api/v1/notifications").then((r) => r.data),
+  markRead: (id) => http.patch(`/api/v1/notifications/${encodeURIComponent(id)}/read`).then((r) => r.data),
+  markAllRead: () => http.post("/api/v1/notifications/read-all").then((r) => r.data),
 };
 
 export const githubApi = {
@@ -73,6 +80,11 @@ export const projectsApi = {
   get: (id) => http.get(`/api/v1/projects/${encodeURIComponent(id)}`).then((r) => r.data),
   create: (payload) => http.post("/api/v1/projects", payload).then((r) => r.data),
   update: (id, payload) => http.patch(`/api/v1/projects/${encodeURIComponent(id)}`, payload).then((r) => r.data),
+  pause: (id) => http.post(`/api/v1/projects/${encodeURIComponent(id)}/pause`).then((r) => r.data),
+  resume: (id) => http.post(`/api/v1/projects/${encodeURIComponent(id)}/resume`).then((r) => r.data),
+  inviteReviewer: (id, email) =>
+    http.post(`/api/v1/projects/${encodeURIComponent(id)}/reviewers`, { email }).then((r) => r.data),
+  syncPrs: (id) => http.post(`/api/v1/projects/${encodeURIComponent(id)}/sync-prs`).then((r) => r.data),
   remove: (id) => http.delete(`/api/v1/projects/${encodeURIComponent(id)}`).then((r) => r.data),
 };
 
@@ -90,8 +102,14 @@ export const tasksApi = {
     http.post(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks/import`, { tasks }).then((r) => r.data),
   exportTasks: (projectId) =>
     http.get(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks/export`).then((r) => r.data),
-  generate: (projectId, prompt) =>
-    http.post(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks/generate`, { prompt }).then((r) => r.data),
+  generate: (projectId, payloadOrPrompt) => {
+    const body = typeof payloadOrPrompt === "string" ? { prompt: payloadOrPrompt } : payloadOrPrompt;
+    return http
+      .post(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks/generate`, body)
+      .then((r) => r.data);
+  },
+  sync: (projectId) =>
+    http.post(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks/sync`).then((r) => r.data),
 };
 
 export const runsApi = {
@@ -172,4 +190,7 @@ export const adminApi = {
   limits: () => http.get("/api/v1/admin/limits").then((r) => r.data),
   updateLimits: (payload) => http.patch("/api/v1/admin/limits", payload).then((r) => r.data),
   setKillSwitch: (enabled) => http.post("/api/v1/admin/kill-switch", { enabled }).then((r) => r.data),
+  listProjects: () => http.get("/api/v1/admin/projects").then((r) => r.data),
+  updateProject: (id, payload) =>
+    http.patch(`/api/v1/admin/projects/${encodeURIComponent(id)}`, payload).then((r) => r.data),
 };

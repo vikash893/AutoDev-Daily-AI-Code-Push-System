@@ -132,6 +132,8 @@ export function pickNextTask({
   activeRuns = [],
   openPullRequests = [],
   defaultMaxAttempts = 3,
+  respectSchedule = false,
+  now = new Date(),
 } = {}) {
   if (!Array.isArray(tasks)) {
     throw new WorkerError(ErrorCodes.TASK_PICKER_ERROR, "Tasks collection must be an array");
@@ -252,10 +254,29 @@ export function pickNextTask({
       continue;
     }
 
+    if (respectSchedule && task.scheduledAt) {
+      const scheduledMs = Date.parse(task.scheduledAt);
+      const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+      if (Number.isFinite(scheduledMs) && Number.isFinite(nowMs) && scheduledMs > nowMs) {
+        skippedReasons.push({
+          taskId,
+          reason: "SCHEDULED_FOR_FUTURE",
+          scheduledAt: task.scheduledAt,
+        });
+        continue;
+      }
+    }
+
     eligibleTasks.push(task);
   }
 
   eligibleTasks.sort((a, b) => {
+    if (respectSchedule) {
+      const sa = a.scheduledAt ? Date.parse(a.scheduledAt) : Number.MAX_SAFE_INTEGER;
+      const sb = b.scheduledAt ? Date.parse(b.scheduledAt) : Number.MAX_SAFE_INTEGER;
+      if (sa !== sb && Number.isFinite(sa) && Number.isFinite(sb)) return sa - sb;
+    }
+
     const pa = numericPriority(a.priority);
     const pb = numericPriority(b.priority);
     if (pa !== pb) return pa - pb;

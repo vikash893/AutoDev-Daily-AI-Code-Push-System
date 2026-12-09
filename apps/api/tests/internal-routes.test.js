@@ -54,3 +54,19 @@ test("GET /api/v1/runs requires JWT authentication", async () => {
   const res = await fetch(`${baseUrl}/api/v1/runs`);
   assert.equal(res.status, 401);
 });
+
+test("Notification, AI key, and admin projects endpoints enforce JWT auth", async () => {
+  const [notifRes, keyRes, adminProjRes] = await Promise.all([
+    fetch(`${baseUrl}/api/v1/notifications`),
+    fetch(`${baseUrl}/api/v1/auth/ai-key`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ apiKey: "AIzaSyExampleKey12345" }),
+    }),
+    fetch(`${baseUrl}/api/v1/admin/projects`),
+  ]);
+
+  assert.equal(notifRes.status, 401);
+  assert.equal(keyRes.status, 401);
+  assert.equal(adminProjRes.status, 401);
+});
