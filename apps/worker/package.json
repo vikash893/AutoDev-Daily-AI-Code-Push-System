@@ -14,6 +14,7 @@
     "test:integration": "vitest run tests/integration"
   },
   "dependencies": {
+    "@autodev/contracts": "1.0.0",
     "@octokit/rest": "^22.0.1",
     "bullmq": "^5.34.10",
     "dockerode": "^5.0.1",
