@@ -306,7 +306,14 @@ export async function pickTaskForRun({ run = {}, project = {}, backendClient, de
   if (run.task && typeof run.task === "object") {
     const taskId = getTaskId(run.task) || String(run.taskId || "");
     const status = normalizeTaskStatus(run.task.status);
-    if (status && status !== TaskStatuses.TODO && status !== TaskStatuses.IN_PROGRESS) {
+    const isManualRetry = ["manual", "retry"].includes(String(run.trigger || "").toLowerCase());
+    const allowedStatuses = new Set([TaskStatuses.TODO, TaskStatuses.IN_PROGRESS]);
+    if (isManualRetry) {
+      allowedStatuses.add(TaskStatuses.NEEDS_HUMAN);
+      allowedStatuses.add("BACKLOG");
+      allowedStatuses.add("BLOCKED");
+    }
+    if (status && !allowedStatuses.has(status)) {
       throw new WorkerError(
         ErrorCodes.TASK_PICKER_ERROR,
         `Provided task "${taskId}" has ineligible status "${status}"`,

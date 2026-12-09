@@ -429,10 +429,14 @@ export default function TasksPage({ projects, selectedProjectId, onSelectProject
                           <button
                             className="primary-button small"
                             onClick={() => handleRunTask(task)}
-                            disabled={task.status === "done"}
-                            title="Queue autonomous run"
+                            disabled={task.status === "done" || task.status === "in_review"}
+                            title={
+                              task.status === "needs_human"
+                                ? "Retry task (resets status to todo)"
+                                : "Queue autonomous run"
+                            }
                           >
-                            <Play size={13} /> Run
+                            <Play size={13} /> {task.status === "needs_human" ? "Retry" : "Run"}
                           </button>
                           <button className="danger-button small" onClick={() => handleDelete(task)} title="Delete task">
                             <Trash2 size={13} />

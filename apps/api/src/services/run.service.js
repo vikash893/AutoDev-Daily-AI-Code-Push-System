@@ -32,6 +32,21 @@ export async function createRun(project, { taskId, trigger }) {
   if (taskId) {
     task = await Task.findOne({ projectId: project.id, taskId });
     if (!task) throw new HttpError(404, "Task not found");
+    if (task.status === "done") {
+      throw new HttpError(409, "Task is already done");
+    }
+    if (task.status === "in_review") {
+      throw new HttpError(409, "Task already has an open Pull Request in review");
+    }
+    if (["needs_human", "backlog", "blocked"].includes(task.status)) {
+      if (trigger === "manual" || trigger === "retry") {
+        task.status = "todo";
+        task.attempts = 0;
+        await task.save();
+      } else {
+        throw new HttpError(409, `Task is not eligible for scheduled execution (status: ${task.status})`);
+      }
+    }
   } else {
     const allTasks = await Task.find({ projectId: project.id }).sort({ createdAt: 1 }).lean();
     const doneIds = new Set(allTasks.filter((t) => t.status === "done").map((t) => t.taskId));

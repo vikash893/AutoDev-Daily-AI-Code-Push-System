@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectDependencyCycles, pickNextTask } from "../../src/pipeline/picker.js";
+import { detectDependencyCycles, pickNextTask, pickTaskForRun } from "../../src/pipeline/picker.js";
 
 describe("Task Picker", () => {
   it("handles empty task lists", () => {
@@ -120,5 +120,36 @@ describe("Task Picker", () => {
       reason: "SCHEDULED_FOR_FUTURE",
       scheduledAt: "2026-12-11T09:00:00Z",
     });
+  });
+
+  it("allows manual/retry runs on needs_human tasks while rejecting scheduled needs_human and done tasks", async () => {
+    const retryPick = await pickTaskForRun({
+      run: {
+        trigger: "manual",
+        task: { taskId: "T-001", status: "needs_human" },
+      },
+      project: { id: "p1", isActive: true },
+    });
+    expect(retryPick.selectedTask?.taskId).toBe("T-001");
+
+    await expect(
+      pickTaskForRun({
+        run: {
+          trigger: "schedule",
+          task: { taskId: "T-001", status: "needs_human" },
+        },
+        project: { id: "p1", isActive: true },
+      }),
+    ).rejects.toThrow(/ineligible status "NEEDS_HUMAN"/);
+
+    await expect(
+      pickTaskForRun({
+        run: {
+          trigger: "manual",
+          task: { taskId: "T-001", status: "done" },
+        },
+        project: { id: "p1", isActive: true },
+      }),
+    ).rejects.toThrow(/ineligible status "DONE"/);
   });
 });
