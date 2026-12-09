@@ -16,7 +16,7 @@ services.
 ```powershell
 npm install
 Copy-Item .env.example .env
-docker compose -f infrastructure\docker\docker-compose.yml up -d
+docker compose -f infrastructure\docker\docker-compose.yml up -d mongodb redis
 npm run dev
 ```
 
@@ -37,3 +37,5 @@ not enabled by this scaffold.
 - `docker compose -f infrastructure\docker\docker-compose.yml down` — stop local services
 
 See [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md) for the initial workspace notes.
+For backend setup and API documentation, see [apps/api/README.md](apps/api/README.md)
+and [apps/api/openapi.yaml](apps/api/openapi.yaml).
