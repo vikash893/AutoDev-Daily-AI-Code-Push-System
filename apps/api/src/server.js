@@ -1,44 +1,59 @@
-import dotenv from "dotenv";
-import path, { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { connectDatabase, disconnectDatabase } from "./config/database.js";
-import { closeRunQueue, initializeRunQueue } from "./config/queue.js";
-import { redactSecrets } from "./utils/redact-secrets.js";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import app from "./app.js";
+import { connectDatabase, disconnectDatabase } from "./config/db.js";
+import { getEnv } from "./config/env.js";
+import { closeRedis, getRedisStatus, initRedis } from "./config/redis.js";
+import {
+  startBackgroundExecutionWorker,
+  stopBackgroundExecutionWorker,
+} from "./services/agentRunner.service.js";
+import {
+  startPersistentScheduler,
+  stopPersistentScheduler,
+} from "./services/scheduler.service.js";
 
-dotenv.config({ path: path.resolve(dirname(fileURLToPath(import.meta.url)), "../../../.env") });
-const { default: app } = await import("./app.js");
+export async function startApiServer() {
+  const env = getEnv();
+  await connectDatabase();
+  console.log(`[Database] Connected to MongoDB (pid=${process.pid})`);
 
-const port = Number(process.env.API_PORT || 4000);
+  await initRedis();
+  console.log(`[Redis] Status: ${getRedisStatus()} (pid=${process.pid})`);
 
-async function start() {
-  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-    throw new Error("JWT_SECRET must be set to at least 32 characters");
+  if (env.backgroundRunnerEnabled) {
+    startBackgroundExecutionWorker({ pollMs: 2500, concurrency: 2 });
+    startPersistentScheduler({ pollMs: 10000 });
+    console.log(
+      `[Orchestrator] Background execution queue and persistent scheduler active (pid=${process.pid})`,
+    );
   }
-  await connectDatabase(process.env.MONGODB_URI);
-  await initializeRunQueue();
 
-  const server = app.listen(port, () => {
-    console.log(`API listening on port ${port}`);
+  const server = app.listen(env.apiPort, () => {
+    console.log(`API listening on port ${env.apiPort} (pid=${process.pid})`);
   });
 
   const shutdown = async () => {
-    server.close(async () => {
-      await closeRunQueue();
-      await disconnectDatabase();
-      process.exit(0);
-    });
+    stopBackgroundExecutionWorker();
+    stopPersistentScheduler();
+    server.close();
+    await closeRedis();
+    await disconnectDatabase();
+    process.exit(0);
   };
+
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
+
+  return server;
 }
 
-start().catch(async (error) => {
-  try {
-    await closeRunQueue();
-    await disconnectDatabase();
-  } catch (cleanupError) {
-    console.error("API startup cleanup failed:", redactSecrets(cleanupError.message));
-  }
-  console.error("API startup failed:", redactSecrets(error.message));
-  process.exitCode = 1;
-});
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
+  startApiServer().catch((error) => {
+    console.error("[API Startup Error]", error.message);
+    process.exitCode = 1;
+  });
+}

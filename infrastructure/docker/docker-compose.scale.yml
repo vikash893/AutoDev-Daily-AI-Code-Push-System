@@ -1,0 +1,72 @@
+services:
+  mongodb:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  ai:
+    build:
+      context: ../..
+      dockerfile: apps/ai/Dockerfile
+    environment:
+      NODE_ENV: production
+      AI_PORT: 4001
+      REDIS_URL: redis://redis:6379
+      REDIS_ENABLED: "true"
+      CLUSTER_WORKERS: "2"
+      INTERNAL_AI_TOKEN: ${WORKER_SERVICE_TOKEN:-autodev-internal-worker-token}
+      GOOGLE_AI_API_KEY: ${GOOGLE_AI_API_KEY:-}
+    deploy:
+      replicas: 2
+    depends_on:
+      - redis
+
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      MONGODB_URI: mongodb://mongodb:27017/autodev
+      REDIS_URL: redis://redis:6379
+      REDIS_ENABLED: "true"
+      AI_SERVICE_URL: http://ai:4001
+      AI_SERVICE_URLS: http://ai:4001
+      CLUSTER_WORKERS: "2"
+      JWT_SECRET: ${JWT_SECRET:-replace-with-a-long-random-secret}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-replace-with-a-32-byte-encryption-secret}
+      WORKER_SERVICE_TOKEN: ${WORKER_SERVICE_TOKEN:-autodev-internal-worker-token}
+      GOOGLE_AI_API_KEY: ${GOOGLE_AI_API_KEY:-}
+    deploy:
+      replicas: 2
+    depends_on:
+      - mongodb
+      - redis
+      - ai
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+      - ai
+
+volumes:
+  mongodb_data:
+  redis_data:
