@@ -12,3 +12,4 @@ export { TestResult } from "./TestResult.js";
 export { GeneratedChange } from "./GeneratedChange.js";
 export { Notification } from "./Notification.js";
 export { ActivityLog } from "./ActivityLog.js";
+export { PlatformConfig, getPlatformConfig } from "./PlatformConfig.js";

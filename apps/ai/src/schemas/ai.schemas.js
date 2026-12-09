@@ -164,4 +164,37 @@ export const validateKeyRequestSchema = z.object({
   model: z.string().optional(),
 });
 
+export const generateBacklogRequestSchema = z.object({
+  description: z.string().min(10),
+  repository: z.object({
+    name: z.string().optional().default(""),
+    fullName: z.string().min(1),
+    language: z.string().nullable().optional(),
+  }),
+  repoTree: z.array(z.string()).default([]),
+  conventions: z.string().optional().default(""),
+  maxTasks: z.number().int().min(1).max(20).optional().default(6),
+  model: z.string().optional(),
+  apiKey: z.string().optional(),
+});
+
+export const backlogTaskItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string().min(1),
+  acceptance: z.array(z.string()).default([]),
+  priority: z.number().int().min(1).max(10).default(1),
+  dependsOn: z.array(z.string()).default([]),
+  filesHint: z.array(z.string()).default([]),
+  status: z
+    .enum(["TODO", "IN_PROGRESS", "IN_REVIEW", "DONE", "NEEDS_HUMAN", "BLOCKED"])
+    .default("TODO"),
+});
+
+export const generateBacklogResponseSchema = z.object({
+  project: z.string().min(1),
+  conventions: z.string().optional().default(""),
+  tasks: z.array(backlogTaskItemSchema).min(1),
+});
+
 export { patchSchema };

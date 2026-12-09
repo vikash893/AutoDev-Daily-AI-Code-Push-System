@@ -2,6 +2,11 @@ import { GitHubConnection, Repository } from "../models/index.js";
 import { logActivity } from "../services/audit.service.js";
 import { invalidateUserCaches } from "../services/cache.service.js";
 import {
+  generateRepositoryBacklog,
+  getRepositoryBacklog,
+  saveRepositoryBacklog,
+} from "../services/backlog.service.js";
+import {
   connectGitHubWithToken,
   disconnectGitHubAccount,
   getOwnedRepository,
@@ -302,6 +307,109 @@ export async function getCommits(req, res, next) {
         hasPrevPage: page > 1,
       },
     });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getBacklog(req, res, next) {
+  try {
+    const branch = req.query.branch ? String(req.query.branch) : undefined;
+    const result = await getRepositoryBacklog(
+      req.user._id,
+      req.params.id,
+      branch,
+    );
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function saveBacklog(req, res, next) {
+  try {
+    const {
+      backlog,
+      branch,
+      commitToGitHub = false,
+      targetBranch = "",
+      commitMessage,
+    } = req.body || {};
+    const result = await saveRepositoryBacklog({
+      userId: req.user._id,
+      repositoryId: req.params.id,
+      backlog,
+      branch,
+      commitToGitHub: Boolean(commitToGitHub),
+      targetBranch: String(targetBranch || ""),
+      commitMessage: commitMessage ? String(commitMessage) : undefined,
+      ipAddress: req.ip,
+    });
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function generateBacklog(req, res, next) {
+  try {
+    const { description = "", branch, maxTasks = 6 } = req.body || {};
+    if (String(description).trim().length < 10) {
+      return res.status(400).json({
+        error: "VALIDATION_ERROR",
+        message: "Provide at least 10 characters describing the project goals",
+      });
+    }
+    const result = await generateRepositoryBacklog({
+      userId: req.user._id,
+      repositoryId: req.params.id,
+      description: String(description).trim(),
+      branch: branch ? String(branch) : undefined,
+      maxTasks: Math.min(20, Math.max(1, Number(maxTasks) || 6)),
+    });
+    return res.json(result);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function pauseRepository(req, res, next) {
+  try {
+    const repo = await getOwnedRepository(req.user._id, req.params.id);
+    repo.active = false;
+    await repo.save();
+    await invalidateUserCaches(req.user._id);
+    await logActivity({
+      userId: req.user._id,
+      action: "REPOSITORY_PAUSED",
+      category: "security",
+      entityType: "repository",
+      entityId: repo._id,
+      description: `Paused autonomous runs for ${repo.fullName}`,
+      ipAddress: req.ip,
+    });
+    res.json({ repository: { ...repo.toObject(), id: String(repo._id) } });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function resumeRepository(req, res, next) {
+  try {
+    const repo = await getOwnedRepository(req.user._id, req.params.id);
+    repo.active = true;
+    await repo.save();
+    await invalidateUserCaches(req.user._id);
+    await logActivity({
+      userId: req.user._id,
+      action: "REPOSITORY_RESUMED",
+      category: "security",
+      entityType: "repository",
+      entityId: repo._id,
+      description: `Resumed autonomous runs for ${repo.fullName}`,
+      ipAddress: req.ip,
+    });
+    res.json({ repository: { ...repo.toObject(), id: String(repo._id) } });
   } catch (error) {
     next(error);
   }

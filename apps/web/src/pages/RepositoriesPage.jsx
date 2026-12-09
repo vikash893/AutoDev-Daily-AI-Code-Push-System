@@ -136,6 +136,24 @@ export default function RepositoriesPage() {
     await fetchRepos();
   };
 
+  const handleTogglePause = async (repo) => {
+    try {
+      const nextActive = repo.active === false;
+      if (nextActive) {
+        await reposApi.resume(repo.id);
+        notify(`Resumed autonomous runs for ${repo.fullName}`, "success");
+      } else {
+        await reposApi.pause(repo.id);
+        notify(`Paused autonomous runs for ${repo.fullName}`, "info");
+      }
+      setRepositories((prev) =>
+        prev.map((r) => (r.id === repo.id ? { ...r, active: nextActive } : r)),
+      );
+    } catch (err) {
+      notify(extractErrorMessage(err), "error");
+    }
+  };
+
   const selectedRepos = repositories.filter((r) => r.isSelected);
 
   return (
@@ -399,6 +417,18 @@ export default function RepositoriesPage() {
                         onClick={() => setInspectedRepo(repo)}
                       >
                         Explore Files & Branches
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${repo.active === false ? "btn-accent" : "btn-danger"}`}
+                        onClick={() => handleTogglePause(repo)}
+                        title={
+                          repo.active === false
+                            ? "Resume autonomous runs"
+                            : "Pause autonomous runs (kill switch)"
+                        }
+                      >
+                        {repo.active === false ? "Resume" : "Pause"}
                       </button>
                       <button
                         type="button"

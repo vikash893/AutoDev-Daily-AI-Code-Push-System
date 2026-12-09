@@ -7,6 +7,7 @@ import {
   GitHubIcon,
   RepoIcon,
   SettingsIcon,
+  ShieldIcon,
   SparkleIcon,
   TaskListIcon,
 } from "../common/Icons.jsx";
@@ -95,10 +96,20 @@ export default function AppLayout() {
               <ClockIcon size={15} />
               <span>Scheduler</span>
             </NavLink>
+            <NavLink to="/analytics" className="nav-item">
+              <DashboardIcon size={15} />
+              <span>Analytics</span>
+            </NavLink>
             <NavLink to="/settings" className="nav-item">
               <SettingsIcon size={15} />
               <span>Settings</span>
             </NavLink>
+            {user?.role === "admin" && (
+              <NavLink to="/admin" className="nav-item">
+                <ShieldIcon size={15} />
+                <span>Admin</span>
+              </NavLink>
+            )}
           </nav>
         </div>
 

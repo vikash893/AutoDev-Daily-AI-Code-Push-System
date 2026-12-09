@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  getDashboardAnalytics,
   getDashboardOverview,
   listActivityLogs,
   listNotifications,
@@ -16,6 +17,7 @@ import { requireAuth } from "../middleware/auth.middleware.js";
 export const dashboardRouter = Router();
 dashboardRouter.use(requireAuth);
 dashboardRouter.get("/overview", getDashboardOverview);
+dashboardRouter.get("/analytics", getDashboardAnalytics);
 
 export const settingsRouter = Router();
 settingsRouter.use(requireAuth);

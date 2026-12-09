@@ -7,8 +7,10 @@ import {
   ValidationError,
 } from "@autodev/shared";
 import {
+  AgentRun,
   CodeReview,
   GeneratedChange,
+  getPlatformConfig,
   Repository,
   Task,
   TaskExecution,
@@ -168,11 +170,16 @@ function rankRepoFiles(treeEntries, promptText, fileHints = []) {
     .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
 }
 
-function applyOperationsInMemory(patch, existingFilesMap) {
+function applyOperationsInMemory(patch, existingFilesMap, limits = {}) {
   const seen = new Set();
   const changedFiles = [];
   let totalAdditions = 0;
   let totalDeletions = 0;
+  const maxFiles = limits.maxFilesPerRun || 20;
+  const maxLines = limits.maxLinesPerRun || 2000;
+  const forbiddenPaths = Array.isArray(limits.forbiddenPaths)
+    ? limits.forbiddenPaths
+    : [".env", ".github/workflows/", ".git/", "node_modules/"];
 
   for (const op of patch.operations) {
     const cleanPath = String(op.path || "")
@@ -180,6 +187,18 @@ function applyOperationsInMemory(patch, existingFilesMap) {
       .replace(/^\/+/, "");
     if (!cleanPath || cleanPath.includes("..") || cleanPath.includes("\\")) {
       throw new ValidationError(`Unsafe file path in generated patch: ${op.path}`);
+    }
+    const lowerPath = cleanPath.toLowerCase();
+    if (
+      SECRET_FILE_REGEX.test(cleanPath) ||
+      forbiddenPaths.some((fp) => {
+        const norm = String(fp || "").toLowerCase().replace(/^\/+/, "");
+        return norm && (lowerPath === norm || lowerPath.startsWith(norm));
+      })
+    ) {
+      throw new ValidationError(
+        `Patch targeted forbidden or protected path: ${cleanPath}`,
+      );
     }
     if (seen.has(cleanPath)) {
       throw new ValidationError(
@@ -264,6 +283,17 @@ function applyOperationsInMemory(patch, existingFilesMap) {
     );
   }
 
+  if (changedFiles.length > maxFiles) {
+    throw new ValidationError(
+      `Change exceeds limit: ${changedFiles.length} files modified (max ${maxFiles}). Human review required.`,
+    );
+  }
+  if (totalAdditions + totalDeletions > maxLines) {
+    throw new ValidationError(
+      `Change exceeds limit: ${totalAdditions + totalDeletions} changed lines (max ${maxLines}). Human review required.`,
+    );
+  }
+
   const secretFindings = scanFilesForSecrets(
     Object.fromEntries(changedFiles.map((f) => [f.path, f.newContent])),
   );
@@ -301,6 +331,24 @@ export async function executeAutonomousPipeline(executionId) {
     };
     execution.completedAt = new Date();
     await execution.save();
+    return execution;
+  }
+
+  const platformConfig = await getPlatformConfig().catch(() => null);
+  if (platformConfig?.globalPaused || repository.active === false) {
+    execution.status = "cancelled";
+    execution.error = {
+      code: "KILL_SWITCH_ACTIVE",
+      message: platformConfig?.globalPaused
+        ? `Platform execution paused by administrator${platformConfig.pausedReason ? `: ${platformConfig.pausedReason}` : "."}`
+        : `Repository "${repository.fullName}" is currently paused.`,
+      step: "TASK_ANALYSIS",
+    };
+    execution.completedAt = new Date();
+    await execution.save();
+    taskRepo.status = "cancelled";
+    await taskRepo.save();
+    await syncParentTaskStatus(task._id);
     return execution;
   }
 
@@ -547,6 +595,7 @@ export async function executeAutonomousPipeline(executionId) {
       };
       execution.completedAt = new Date();
       execution.durationMs = Date.now() - startedAt;
+      await persistExecutionCostAndTokens(execution, platformConfig);
       await execution.save();
 
       taskRepo.status = "awaiting_approval";
@@ -635,7 +684,11 @@ export async function executeAutonomousPipeline(executionId) {
         });
 
         currentPatch = genResponse.patch;
-        appliedResult = applyOperationsInMemory(currentPatch, existingFilesMap);
+        appliedResult = applyOperationsInMemory(currentPatch, existingFilesMap, {
+          maxFilesPerRun: platformConfig?.maxFilesPerRun,
+          maxLinesPerRun: platformConfig?.maxLinesPerRun,
+          forbiddenPaths: platformConfig?.forbiddenPaths,
+        });
       } catch (patchErr) {
         errorOutput = `Patch validation/application error: ${patchErr.message}`;
         await appendLog(
@@ -868,6 +921,7 @@ export async function executeAutonomousPipeline(executionId) {
       };
       execution.completedAt = new Date();
       execution.durationMs = Date.now() - startedAt;
+      await persistExecutionCostAndTokens(execution, platformConfig);
       await execution.save();
 
       taskRepo.status = "needs_human";
@@ -944,6 +998,7 @@ export async function executeAutonomousPipeline(executionId) {
     };
     execution.completedAt = new Date();
     execution.durationMs = Date.now() - startedAt;
+    await persistExecutionCostAndTokens(execution, platformConfig);
     await execution.save();
 
     taskRepo.status = "awaiting_approval";
@@ -986,6 +1041,7 @@ export async function executeAutonomousPipeline(executionId) {
     };
     execution.completedAt = new Date();
     execution.durationMs = Date.now() - startedAt;
+    await persistExecutionCostAndTokens(execution, platformConfig);
     await execution.save();
 
     await appendLog(
@@ -1214,8 +1270,30 @@ let workerInterval = null;
 let activeWorkers = 0;
 const WORKER_INSTANCE_ID = `api-worker-${randomUUID().slice(0, 8)}`;
 
+async function persistExecutionCostAndTokens(execution, platformConfig) {
+  const runs = await AgentRun.find({ executionId: execution._id }).lean();
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let totalTokens = 0;
+  for (const r of runs) {
+    promptTokens += r.tokenUsage?.promptTokens || 0;
+    completionTokens += r.tokenUsage?.completionTokens || 0;
+    totalTokens += r.tokenUsage?.totalTokens || 0;
+  }
+  const inRate = platformConfig?.inRatePaisePer1k ?? 2;
+  const outRate = platformConfig?.outRatePaisePer1k ?? 6;
+  const costPaise = Number(
+    ((promptTokens / 1000) * inRate + (completionTokens / 1000) * outRate).toFixed(2),
+  );
+  execution.tokenUsage = { promptTokens, completionTokens, totalTokens };
+  execution.costPaise = costPaise;
+}
+
 export async function drainQueuedExecutionsOnce(maxConcurrency = 2) {
-  while (activeWorkers < maxConcurrency) {
+  const cfg = await getPlatformConfig().catch(() => null);
+  if (cfg?.globalPaused) return;
+  const effectiveConcurrency = cfg?.maxConcurrentRuns || maxConcurrency;
+  while (activeWorkers < effectiveConcurrency) {
     const claimLock = await acquireDistributedLock("worker-claim-exec", 4000);
     if (!claimLock) break;
 

@@ -347,3 +347,132 @@ export async function listActivityLogs(req, res, next) {
     next(error);
   }
 }
+
+export async function getDashboardAnalytics(req, res, next) {
+  try {
+    const userId = req.user._id;
+    const executions = await TaskExecution.find({ userId })
+      .populate("taskId", "title priority")
+      .populate("repositoryId", "name fullName")
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .lean();
+
+    let succeeded = 0;
+    let failed = 0;
+    let awaitingApproval = 0;
+    let needsHuman = 0;
+    let totalTokens = 0;
+    let totalCostPaise = 0;
+    let totalRetries = 0;
+    let durationSum = 0;
+    let durationCount = 0;
+
+    const dailyMap = new Map();
+    for (let i = 13; i >= 0; i -= 1) {
+      const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+      dailyMap.set(d, {
+        date: d,
+        label: d.slice(5),
+        succeeded: 0,
+        failed: 0,
+        total: 0,
+        tokens: 0,
+        costPaise: 0,
+      });
+    }
+
+    const repoMap = new Map();
+
+    for (const ex of executions) {
+      const st = ex.status;
+      const isSuccess = st === "succeeded" || st === "awaiting_approval";
+      const isFail = st === "failed" || st === "needs_human";
+      if (st === "succeeded") succeeded += 1;
+      if (st === "awaiting_approval") awaitingApproval += 1;
+      if (st === "failed") failed += 1;
+      if (st === "needs_human") needsHuman += 1;
+
+      const tokens = ex.tokenUsage?.totalTokens || 0;
+      const cost = ex.costPaise || 0;
+      totalTokens += tokens;
+      totalCostPaise += cost;
+      totalRetries += Math.max(0, (ex.attemptCount || 1) - 1);
+      if (ex.durationMs > 0) {
+        durationSum += ex.durationMs;
+        durationCount += 1;
+      }
+
+      const dayKey = new Date(ex.createdAt).toISOString().slice(0, 10);
+      if (dailyMap.has(dayKey)) {
+        const entry = dailyMap.get(dayKey);
+        entry.total += 1;
+        if (isSuccess) entry.succeeded += 1;
+        if (isFail) entry.failed += 1;
+        entry.tokens += tokens;
+        entry.costPaise = Number((entry.costPaise + cost).toFixed(2));
+      }
+
+      const repoName = ex.repositoryId?.fullName || "Unknown";
+      if (!repoMap.has(repoName)) {
+        repoMap.set(repoName, {
+          repository: repoName,
+          totalRuns: 0,
+          succeeded: 0,
+          failed: 0,
+          tokens: 0,
+          costPaise: 0,
+        });
+      }
+      const rStat = repoMap.get(repoName);
+      rStat.totalRuns += 1;
+      if (isSuccess) rStat.succeeded += 1;
+      if (isFail) rStat.failed += 1;
+      rStat.tokens += tokens;
+      rStat.costPaise = Number((rStat.costPaise + cost).toFixed(2));
+    }
+
+    const completedTotal = succeeded + awaitingApproval + failed + needsHuman;
+    const successRate = completedTotal
+      ? Math.round(((succeeded + awaitingApproval) / completedTotal) * 100)
+      : 0;
+
+    res.json({
+      summary: {
+        totalRuns: executions.length,
+        succeededRuns: succeeded,
+        awaitingApprovalRuns: awaitingApproval,
+        failedRuns: failed,
+        needsHumanRuns: needsHuman,
+        successRate,
+        avgRetries: executions.length
+          ? Number((totalRetries / executions.length).toFixed(2))
+          : 0,
+        avgDurationMs: durationCount
+          ? Math.round(durationSum / durationCount)
+          : 0,
+        totalTokens,
+        totalCostPaise: Number(totalCostPaise.toFixed(2)),
+      },
+      dailySeries: Array.from(dailyMap.values()),
+      byRepository: Array.from(repoMap.values()),
+      recentRuns: executions.slice(0, 40).map((ex) => ({
+        id: String(ex._id),
+        taskId: String(ex.taskId?._id || ex.taskId),
+        taskTitle: ex.taskId?.title || "Task",
+        repositoryFullName: ex.repositoryId?.fullName || "",
+        status: ex.status,
+        trigger: ex.trigger,
+        attemptCount: ex.attemptCount || 1,
+        durationMs: ex.durationMs || 0,
+        totalTokens: ex.tokenUsage?.totalTokens || 0,
+        costPaise: ex.costPaise || 0,
+        prUrl: ex.delivery?.pullRequestUrl || "",
+        prNumber: ex.delivery?.pullRequestNumber || null,
+        createdAt: ex.createdAt,
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
+}

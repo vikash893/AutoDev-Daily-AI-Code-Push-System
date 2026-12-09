@@ -8,6 +8,7 @@ dotenv.config();
 import express from "express";
 import {
   analyzeTaskRequestSchema,
+  generateBacklogRequestSchema,
   generateCodeRequestSchema,
   reviewCodeRequestSchema,
   summarizeDeliveryRequestSchema,
@@ -15,6 +16,7 @@ import {
 } from "./schemas/ai.schemas.js";
 import {
   analyzeTaskWithGemini,
+  generateBacklogWithGemini,
   generateCodeWithGemini,
   reviewCodeWithGemini,
   summarizeDeliveryWithGemini,
@@ -112,6 +114,20 @@ export function createAiApp() {
       try {
         const input = summarizeDeliveryRequestSchema.parse(req.body);
         const result = await summarizeDeliveryWithGemini(input);
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/ai/generate-backlog",
+    verifyInternalAuth,
+    async (req, res, next) => {
+      try {
+        const input = generateBacklogRequestSchema.parse(req.body);
+        const result = await generateBacklogWithGemini(input);
         res.json(result);
       } catch (error) {
         next(error);

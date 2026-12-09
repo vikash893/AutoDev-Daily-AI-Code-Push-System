@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
+    "seed": "node scripts/seed.js",
     "test": "node --test"
   },
   "dependencies": {
     "@autodev/contracts": "1.0.0",
+    "@autodev/shared": "1.0.0",
     "@octokit/rest": "^21.1.1",
     "bullmq": "^5.40.3",
     "bcryptjs": "^2.4.3",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   BranchIcon,
@@ -52,6 +52,9 @@ export default function TaskDetailsPage() {
   const [allowMainPush, setAllowMainPush] = useState(false);
   const [delivering, setDelivering] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [logSearch, setLogSearch] = useState("");
+  const [autoScrollLogs, setAutoScrollLogs] = useState(true);
+  const logTerminalRef = useRef(null);
 
   const fetchDetails = useCallback(async () => {
     try {
@@ -111,6 +114,35 @@ export default function TaskDetailsPage() {
       setActiveTab("diff");
     }
   }, [currentExec?.id, currentExec?.status, hasUserPickedTab]);
+
+  // Auto-scroll raw terminal logs when enabled
+  useEffect(() => {
+    if (activeTab === "logs" && autoScrollLogs && logTerminalRef.current) {
+      logTerminalRef.current.scrollTop = logTerminalRef.current.scrollHeight;
+    }
+  }, [activeTab, autoScrollLogs, currentExec?.logs?.length]);
+
+  // Real-time SSE log/status streaming while current execution is active
+  useEffect(() => {
+    if (!currentExec?.id || !ACTIVE_EXEC_STATES.has(currentExec.status)) {
+      return undefined;
+    }
+    const stream = new EventSource(tasksApi.getStreamUrl(currentExec.id));
+    stream.addEventListener("status", () => {
+      fetchDetails();
+    });
+    stream.addEventListener("logs", () => {
+      fetchDetails();
+    });
+    stream.addEventListener("done", () => {
+      fetchDetails();
+      stream.close();
+    });
+    stream.onerror = () => {
+      stream.close();
+    };
+    return () => stream.close();
+  }, [currentExec?.id, currentExec?.status, fetchDetails]);
 
   // Populate delivery defaults whenever execution transitions to awaiting_approval
   useEffect(() => {
@@ -336,6 +368,9 @@ export default function TaskDetailsPage() {
               Working:{" "}
               <code className="mono">{currentExec.proposedBranch}</code>
               {liveElapsedMs ? ` · ${formatDuration(liveElapsedMs)}` : ""}
+              {currentExec.tokenUsage?.totalTokens > 0
+                ? ` · ${currentExec.tokenUsage.totalTokens.toLocaleString()} tokens (₹${((currentExec.costPaise || 0) / 100).toFixed(2)})`
+                : ""}
             </span>
           </div>
           <PipelineStepper
@@ -923,39 +958,93 @@ export default function TaskDetailsPage() {
         )}
 
         {activeTab === "logs" && (
-          <div className="log-terminal mono">
-            {!currentExec?.logs?.length ? (
-              <div style={{ color: "var(--text-muted)" }}>
-                Waiting for execution logs...
+          <div className="stack" style={{ gap: "0.65rem" }}>
+            <div className="row-between" style={{ flexWrap: "wrap" }}>
+              <input
+                type="text"
+                className="input"
+                style={{ maxWidth: 320 }}
+                placeholder="Search logs by step or message..."
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+              />
+              <div className="row">
+                <label className="row" style={{ fontSize: 12, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={autoScrollLogs}
+                    onChange={(e) => setAutoScrollLogs(e.target.checked)}
+                  />
+                  <span>Auto-scroll</span>
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!currentExec?.logs?.length}
+                  onClick={() => {
+                    const text = (currentExec?.logs || [])
+                      .map(
+                        (l) =>
+                          `${new Date(l.timestamp).toISOString()} [${l.step}] (${l.level}) ${l.message}`,
+                      )
+                      .join("\n");
+                    const blob = new Blob([text], { type: "text/plain" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `autodev-run-${currentExec.id}.log`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Download Logs
+                </button>
               </div>
-            ) : (
-              currentExec.logs.map((log, index) => (
-                <div key={index} className="log-row">
-                  <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>
-                    {new Date(log.timestamp).toLocaleTimeString()}
-                  </span>
-                  <span
-                    style={{
-                      color:
-                        log.level === "error"
-                          ? "var(--danger)"
-                          : log.level === "warn"
-                            ? "var(--warning)"
-                            : log.level === "success"
-                              ? "var(--success)"
-                              : "var(--accent)",
-                      width: 135,
-                      flexShrink: 0,
-                    }}
-                  >
-                    [{log.step}]
-                  </span>
-                  <span style={{ color: "var(--text-primary)" }}>
-                    {log.message}
-                  </span>
+            </div>
+
+            <div ref={logTerminalRef} className="log-terminal mono">
+              {!currentExec?.logs?.length ? (
+                <div style={{ color: "var(--text-muted)" }}>
+                  Waiting for execution logs...
                 </div>
-              ))
-            )}
+              ) : (
+                currentExec.logs
+                  .filter((l) => {
+                    const q = logSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      String(l.step).toLowerCase().includes(q) ||
+                      String(l.message).toLowerCase().includes(q)
+                    );
+                  })
+                  .map((log, index) => (
+                    <div key={index} className="log-row">
+                      <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>
+                        {new Date(log.timestamp).toLocaleTimeString()}
+                      </span>
+                      <span
+                        style={{
+                          color:
+                            log.level === "error"
+                              ? "var(--danger)"
+                              : log.level === "warn"
+                                ? "var(--warning)"
+                                : log.level === "success"
+                                  ? "var(--success)"
+                                  : "var(--accent)",
+                          width: 135,
+                          flexShrink: 0,
+                        }}
+                      >
+                        [{log.step}]
+                      </span>
+                      <span style={{ color: "var(--text-primary)" }}>
+                        {log.message}
+                      </span>
+                    </div>
+                  ))
+              )}
+            </div>
           </div>
         )}
       </div>

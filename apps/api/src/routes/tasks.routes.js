@@ -7,6 +7,7 @@ import {
   listTasks,
   retrySingleExecution,
   retryTask,
+  streamExecutionLogs,
 } from "../controllers/tasks.controller.js";
 import { requireAuth } from "../middleware/auth.middleware.js";
 
@@ -20,5 +21,6 @@ router.post("/:id/retry", retryTask);
 router.post("/:id/cancel", cancelTask);
 router.post("/executions/:executionId/approve", approveExecutionDelivery);
 router.post("/executions/:executionId/retry", retrySingleExecution);
+router.get("/executions/:executionId/stream", streamExecutionLogs);
 
 export default router;

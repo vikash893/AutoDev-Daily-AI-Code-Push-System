@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NotFoundError, ValidationError } from "@autodev/shared";
-import { Task, TaskExecution, TaskSchedule } from "../models/index.js";
+import { getPlatformConfig, Task, TaskExecution, TaskSchedule } from "../models/index.js";
 import {
    drainQueuedExecutionsOnce,
   spawnTaskExecutions,
@@ -250,6 +250,9 @@ export async function executeScheduleTick(scheduleDoc, trigger = "schedule") {
 }
 
 export async function pollDueSchedulesOnce() {
+  const platformConfig = await getPlatformConfig().catch(() => null);
+  if (platformConfig?.globalPaused) return;
+
   const distLock = await acquireDistributedLock("scheduler-poll-tick", 8000);
   if (!distLock) return;
 

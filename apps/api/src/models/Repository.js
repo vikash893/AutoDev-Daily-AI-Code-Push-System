@@ -37,6 +37,10 @@ const repositorySchema = new mongoose.Schema(
       test: { type: String, default: "" },
       build: { type: String, default: "" },
     },
+    tasksBacklog: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     metadata: {
       stargazersCount: { type: Number, default: 0 },
       forksCount: { type: Number, default: 0 },

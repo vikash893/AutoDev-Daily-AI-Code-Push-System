@@ -1,10 +1,10 @@
-import { UnauthorizedError } from "@autodev/shared";
+import { ForbiddenError, UnauthorizedError } from "@autodev/shared";
 import { User } from "../models/index.js";
 import { parseCookies, SESSION_COOKIE_NAME } from "../utils/cookies.js";
 import { verifyAuthToken } from "../utils/jwt.js";
 import { getEnv } from "../config/env.js";
 
-function extractToken(req) {
+function extractToken(req, allowQueryToken = false) {
   const authHeader = req.headers.authorization || "";
   if (authHeader.startsWith("Bearer ")) {
     return authHeader.slice(7).trim();
@@ -13,12 +13,17 @@ function extractToken(req) {
   if (cookies[SESSION_COOKIE_NAME]) {
     return cookies[SESSION_COOKIE_NAME];
   }
+  if (allowQueryToken && typeof req.query?.token === "string" && req.query.token.trim()) {
+    return req.query.token.trim();
+  }
   return null;
 }
 
 export async function requireAuth(req, _res, next) {
   try {
-    const token = extractToken(req);
+    const allowQueryToken =
+      req.method === "GET" && req.path.endsWith("/stream");
+    const token = extractToken(req, allowQueryToken);
     if (!token) {
       throw new UnauthorizedError("Please sign in to access this resource");
     }
@@ -48,6 +53,13 @@ export async function optionalAuth(req, _res, next) {
     if (user) req.user = user;
   } catch {
     // Ignore invalid optional tokens
+  }
+  return next();
+}
+
+export function requireAdmin(req, _res, next) {
+  if (!req.user || req.user.role !== "admin") {
+    return next(new ForbiddenError("Administrator access is required"));
   }
   return next();
 }

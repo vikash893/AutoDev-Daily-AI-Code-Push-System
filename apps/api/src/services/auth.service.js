@@ -79,11 +79,18 @@ export async function registerWithEmail({ name, email, password, ipAddress }) {
     throw new ConflictError("An account with this email already exists");
   }
 
+  const adminEmails = String(process.env.ADMIN_EMAILS || "")
+    .split(",")
+    .map((e) => e.toLowerCase().trim())
+    .filter(Boolean);
+  const role = adminEmails.includes(normalizedEmail) ? "admin" : "developer";
+
   const passwordHash = await bcrypt.hash(password, 12);
   const user = await User.create({
     name: name.trim(),
     email: normalizedEmail,
     passwordHash,
+    role,
   });
 
   await ConnectedAccount.create({

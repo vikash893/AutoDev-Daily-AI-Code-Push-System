@@ -1,5 +1,6 @@
 import {
   analyzeTaskResponseSchema,
+  generateBacklogResponseSchema,
   patchSchema,
   reviewCodeResponseSchema,
   summarizeDeliveryResponseSchema,
@@ -12,6 +13,7 @@ import {
   buildAnalyzeTaskPrompts,
   buildCodeReviewPrompts,
   buildDeliverySummaryPrompts,
+  buildGenerateBacklogPrompts,
   buildGenerateCodePrompts,
 } from "../prompts/agent.prompts.js";
 
@@ -123,5 +125,27 @@ export async function validateGeminiApiKey({ apiKey }) {
     model: response.modelUsed,
     discoveredCount: response.discoveredCount || 0,
     latencyMs: response.latencyMs,
+  };
+}
+
+export async function generateBacklogWithGemini(payload) {
+  const { systemInstruction, userPrompt } = buildGenerateBacklogPrompts(payload);
+  const response = await generateStructuredJson({
+    systemInstruction,
+    userPrompt,
+    apiKey: payload.apiKey,
+    model: payload.model,
+    temperature: 0.25,
+    maxOutputTokens: 8192,
+  });
+
+  const backlog = generateBacklogResponseSchema.parse(response.data);
+  return {
+    backlog,
+    meta: {
+      model: response.modelUsed,
+      latencyMs: response.latencyMs,
+      tokenUsage: response.tokenUsage,
+    },
   };
 }

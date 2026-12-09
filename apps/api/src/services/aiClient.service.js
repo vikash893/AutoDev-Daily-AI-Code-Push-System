@@ -194,3 +194,11 @@ export async function verifyUserGeminiKey({ userId, apiKey }) {
     apiKey: apiKey || userConfig.apiKey,
   });
 }
+
+export async function generateBacklogWithAi({ userId, payload }) {
+  const userConfig = userId ? await resolveUserGeminiConfig(userId) : {};
+  return callAiService("/api/v1/ai/generate-backlog", {
+    ...payload,
+    apiKey: payload.apiKey || userConfig.apiKey,
+  });
+}

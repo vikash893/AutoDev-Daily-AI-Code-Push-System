@@ -460,3 +460,98 @@ export async function retrySingleExecution(req, res, next) {
     next(error);
   }
 }
+
+const TERMINAL_STREAM_STATES = new Set([
+  "awaiting_approval",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "needs_human",
+]);
+
+export async function streamExecutionLogs(req, res, next) {
+  try {
+    const execution = await TaskExecution.findOne({
+      _id: req.params.executionId,
+      userId: req.user._id,
+    }).lean();
+    if (!execution) {
+      throw new NotFoundError("Execution record not found");
+    }
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    let closed = false;
+    let lastLogCount = 0;
+    let lastStatus = "";
+    let lastStep = "";
+
+    const sendEvent = (event, data) => {
+      if (closed) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    const pushState = async () => {
+      if (closed) return;
+      const latest = await TaskExecution.findOne({
+        _id: req.params.executionId,
+        userId: req.user._id,
+      }).lean();
+      if (!latest) {
+        sendEvent("end", { reason: "not_found" });
+        cleanup();
+        return;
+      }
+
+      if (latest.status !== lastStatus || latest.currentStep !== lastStep) {
+        lastStatus = latest.status;
+        lastStep = latest.currentStep;
+        sendEvent("status", {
+          status: latest.status,
+          currentStep: latest.currentStep,
+          attemptCount: latest.attemptCount,
+          liveActivity: latest.liveActivity,
+          tokenUsage: latest.tokenUsage,
+          costPaise: latest.costPaise,
+        });
+      }
+
+      const logs = latest.logs || [];
+      if (logs.length > lastLogCount) {
+        const delta = logs.slice(lastLogCount);
+        lastLogCount = logs.length;
+        sendEvent("logs", { logs: delta, total: logs.length });
+      }
+
+      if (TERMINAL_STREAM_STATES.has(latest.status)) {
+        sendEvent("done", { status: latest.status });
+        cleanup();
+      }
+    };
+
+    const pollTimer = setInterval(() => {
+      pushState().catch(() => {});
+    }, 1000);
+
+    const heartbeatTimer = setInterval(() => {
+      if (!closed) res.write(": keep-alive\n\n");
+    }, 15000);
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(pollTimer);
+      clearInterval(heartbeatTimer);
+      res.end();
+    };
+
+    req.on("close", cleanup);
+    await pushState();
+  } catch (error) {
+    next(error);
+  }
+}

@@ -125,6 +125,12 @@ const taskExecutionSchema = new mongoose.Schema(
     },
     lockedAt: { type: Date, default: null },
     lockedBy: { type: String, default: null },
+    tokenUsage: {
+      promptTokens: { type: Number, default: 0 },
+      completionTokens: { type: Number, default: 0 },
+      totalTokens: { type: Number, default: 0 },
+    },
+    costPaise: { type: Number, default: 0 },
     startedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
     durationMs: { type: Number, default: 0 },

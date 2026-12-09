@@ -306,6 +306,19 @@ export async function runSandboxedVerification({ files }) {
       if (/\.(js|jsx|ts|tsx|mjs)$/i.test(file.path) && /\bdebugger\s*;/.test(text)) {
         lintErrors.push(`${file.path}: Forbidden debugger statement left in code`);
       }
+      if (
+        /(?:^|\/)(?:tests?|__tests__)\/.*|\.(?:test|spec)\.(?:js|jsx|ts|tsx|mjs)$/i.test(
+          file.path,
+        ) &&
+        /(?:expect\s*\(\s*true\s*\)\.to(?:Be|Equal)\(\s*true\s*\)|assert\.(?:ok|equal)\(\s*true\s*\))/.test(
+          text,
+        ) &&
+        text.split(/\b(?:expect|assert)\b/).length <= 2
+      ) {
+        lintErrors.push(
+          `${file.path}: Trivial test assertion (e.g. expect(true)) detected with no meaningful behavioral assertions`,
+        );
+      }
     }
 
     checks.push({

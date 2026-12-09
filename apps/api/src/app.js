@@ -7,6 +7,7 @@ import { getRedisStatus } from "./config/redis.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 import { apiRateLimiter } from "./middleware/rateLimit.middleware.js";
 import authRouter from "./routes/auth.routes.js";
+import adminRouter from "./routes/admin.routes.js";
 import {
   activityRouter,
   dashboardRouter,
@@ -20,6 +21,7 @@ import {
 } from "./routes/internal.routes.js";
 import schedulesRouter from "./routes/schedules.routes.js";
 import tasksRouter from "./routes/tasks.routes.js";
+import webhookRouter from "./routes/webhook.routes.js";
 import { getAiPoolStats } from "./services/aiClient.service.js";
 
 const app = express();
@@ -34,14 +36,31 @@ app.use((_req, res, next) => {
   next();
 });
 
+const extraCorsOrigins = String(process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 app.use(helmet());
 app.use(
   cors({
-    origin: [env.frontendUrl, "http://localhost:5173", "http://127.0.0.1:5173"],
+    origin: [
+      env.frontendUrl,
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      ...extraCorsOrigins,
+    ],
     credentials: true,
   }),
 );
-app.use(express.json({ limit: "4mb" }));
+app.use(
+  express.json({
+    limit: "4mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  }),
+);
 
 app.get("/health", (_request, response) => {
   const dbReady = mongoose.connection.readyState === 1;
@@ -83,6 +102,8 @@ app.use("/api/v1/dashboard", dashboardRouter);
 app.use("/api/v1/settings", settingsRouter);
 app.use("/api/v1/notifications", notificationsRouter);
 app.use("/api/v1/activity", activityRouter);
+app.use("/api/v1/admin", adminRouter);
+app.use("/api/v1/webhooks", webhookRouter);
 
 app.use((_req, res) => {
   res.status(404).json({

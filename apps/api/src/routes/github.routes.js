@@ -3,6 +3,8 @@ import {
   bulkSelectRepositories,
   connectToken,
   disconnectGitHub,
+  generateBacklog,
+  getBacklog,
   getBranches,
   getCommits,
   getContents,
@@ -10,6 +12,9 @@ import {
   getRepositoryDetails,
   getTree,
   listRepositories,
+  pauseRepository,
+  resumeRepository,
+  saveBacklog,
   syncRepositories,
   updateRepository,
 } from "../controllers/github.controller.js";
@@ -32,3 +37,8 @@ repositoriesRouter.get("/:id/branches", getBranches);
 repositoriesRouter.get("/:id/tree", getTree);
 repositoriesRouter.get("/:id/contents", getContents);
 repositoriesRouter.get("/:id/commits", getCommits);
+repositoriesRouter.get("/:id/backlog", getBacklog);
+repositoriesRouter.put("/:id/backlog", saveBacklog);
+repositoriesRouter.post("/:id/backlog/generate", generateBacklog);
+repositoriesRouter.post("/:id/pause", pauseRepository);
+repositoriesRouter.post("/:id/resume", resumeRepository);

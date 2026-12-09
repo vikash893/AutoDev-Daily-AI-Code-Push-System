@@ -1,0 +1,23 @@
+{
+  "name": "@autodev/ai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "start:cluster": "node src/cluster.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@autodev/contracts": "1.0.0",
+    "@autodev/shared": "1.0.0",
+    "@google/generative-ai": "^0.24.1",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "ioredis": "^5.4.2",
+    "openai": "^7.71.0",
+    "zod": "^4.6.7"
+  }
+}

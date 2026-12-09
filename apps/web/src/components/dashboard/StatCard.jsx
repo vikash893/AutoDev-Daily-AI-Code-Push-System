@@ -5,9 +5,10 @@ export default function StatCard({
   title,
   value,
   change,
-  icon: Icon,
+  icon,
   color
 }) {
+  const Icon = icon;
   return (
     <div className="stat-card">
       <div className="stat-card-top">

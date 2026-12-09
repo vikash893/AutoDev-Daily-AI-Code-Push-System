@@ -246,3 +246,45 @@ Return ONLY valid JSON:
 
   return { systemInstruction, userPrompt };
 }
+
+export function buildGenerateBacklogPrompts(payload) {
+  const systemInstruction = `You are a Principal Engineering Manager designing a clean, incremental tasks.json backlog for an autonomous AI coding agent.
+Rules:
+1. Break the project description into small, well-scoped, testable tasks (each touching 1-4 files).
+2. Order tasks logically with explicit dependsOn IDs (no circular dependencies!).
+3. Every task must include concrete acceptance criteria and realistic filesHint paths matching the repository tree.
+4. Return ONLY valid JSON matching the requested schema.`;
+
+  const userPrompt = `Generate a structured tasks.json backlog for repository "${payload.repository.fullName}" (${payload.repository.language || "JavaScript/TypeScript"}).
+
+PROJECT DESCRIPTION / GOALS:
+${payload.description}
+
+CONVENTIONS:
+${payload.conventions || "Follow existing codebase conventions"}
+
+EXISTING REPOSITORY TREE (sample):
+${(payload.repoTree || []).slice(0, 200).join("\n") || "(empty repository)"}
+
+TARGET NUMBER OF TASKS: ${payload.maxTasks || 6}
+
+Return ONLY valid JSON with this exact shape:
+{
+  "project": "${payload.repository.name || payload.repository.fullName}",
+  "conventions": "Short summary of stack, module format, and test runner",
+  "tasks": [
+    {
+      "id": "T-001",
+      "title": "Short imperative task title",
+      "description": "Clear implementation specification",
+      "acceptance": ["Concrete checkable criterion 1", "Unit/integration test passes"],
+      "priority": 1,
+      "dependsOn": [],
+      "filesHint": ["src/example.js"],
+      "status": "TODO"
+    }
+  ]
+}`;
+
+  return { systemInstruction, userPrompt };
+}
