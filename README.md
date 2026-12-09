@@ -1,43 +1,44 @@
-# AutoDev
+# AutoDev — Autonomous AI GitHub Development Platform
 
-AutoDev is a JavaScript monorepo scaffold for an AI-assisted development
-workspace. The repository contains a React/Vite web app, Express API and AI
-service starters, a worker package, shared contracts, and local MongoDB/Redis
-services.
+AutoDev is an AI-powered software engineering platform where developers connect their GitHub accounts, select one or multiple repositories, describe coding tasks in natural language, and let an autonomous Gemini AI pipeline plan, implement, independently review, sandbox-test, and prepare clean GitHub pull requests for human approval.
+
+## Core Capabilities
+
+- **Multi-Provider Authentication:** GitHub OAuth, Google OAuth, and Email/Password registration, login, password recovery, and account linking.
+- **Live GitHub Integration:** OAuth and encrypted Personal Access Token support, multi-repository sync, search & filtering, live branch/tree/file/commit browsing, and non-destructive Git Data API commits & Pull Requests.
+- **8-Step Autonomous AI Pipeline:** Task Analysis → Repository Inspection → Gemini Code Generation → Independent AI Code Review → Isolated Verification Sandbox → Automatic Fix Retries → Final Diff Summary → Developer Approval & GitHub Delivery.
+- **Persistent Task Scheduler:** Recurring interval execution (minutes, hours, days) and multi-stage development roadmaps backed by MongoDB locking with duplicate-run prevention and retry support.
+- **Security Guardrails:** AES-256-GCM credential encryption at rest, signed HMAC OAuth state validation, rate limiting, protected-branch push guards, secret leak scanning, and isolated verification subprocesses.
 
 ## Requirements
 
-- Node.js 22 or newer
-- npm 10 or newer
-- Docker Desktop (for the local database and queue services)
+- Node.js 22+ and npm 10+
+- MongoDB (local or MongoDB Atlas; Docker Compose provided)
+- Redis (optional — required only if running the standalone `@autodev/worker` Docker execution daemon)
 
-## Install and run
+## Quick Start
 
 ```powershell
 npm install
 Copy-Item .env.example .env
-docker compose -f infrastructure\docker\docker-compose.yml up -d mongodb redis
+# Optional: start MongoDB & Redis via Docker
+docker compose -f infrastructure\docker\docker-compose.yml up -d
 npm run dev
 ```
 
-The web app is available at http://localhost:5173, the API health check at
-http://localhost:4000/health, and the AI service health check at
-http://localhost:4001/health.
+Services launched by `npm run dev`:
+- Web UI: `http://localhost:5173`
+- Backend REST API: `http://localhost:4000` (`GET /health`)
+- Gemini AI Microservice: `http://localhost:4001` (`GET /health`)
 
-Start the background worker separately with `npm run dev:worker`. The worker
-requires a backend internal API contract and Redis; configure
-`WORKER_SERVICE_TOKEN`, `BACKEND_API_URL`, and `GITHUB_REPOSITORY_ALLOWLIST` in
-`.env`. It runs in dry-run mode by default. See
-[apps/worker/README.md](apps/worker/README.md) for the worker API contract,
-sandbox configuration, and controls.
+Configure `GOOGLE_AI_API_KEY` in `.env` (or save an encrypted personal Gemini API key inside **Settings → GitHub & Gemini AI**).
 
-## Useful commands
+## Useful Commands
 
-- `npm run build` — build the web application
-- `npm test` — run workspace tests
-- `npm run lint` — lint JavaScript and JSX
-- `docker compose -f infrastructure\docker\docker-compose.yml down` — stop local services
+- `npm run dev` — start Web, API, and AI services together
+- `npm run dev:worker` — start optional standalone BullMQ + Docker worker
+- `npm run build` — build production frontend bundle (`apps/web/dist`)
+- `npm test` — run all workspace tests (`@autodev/ai`, `@autodev/api`, `@autodev/worker`)
+- `npm run lint` — run ESLint across the monorepo
 
-See [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md) for the initial workspace notes.
-For backend setup and API documentation, see [apps/api/README.md](apps/api/README.md)
-and [apps/api/openapi.yaml](apps/api/openapi.yaml).
+See [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md) for environment variable configuration and database setup details.

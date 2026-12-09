@@ -17,6 +17,7 @@
     "dev:api": "npm run dev --workspace @autodev/api",
     "dev:ai": "npm run dev --workspace @autodev/ai",
     "dev:worker": "npm run dev --workspace @autodev/worker",
+    "start:cluster": "concurrently -k -n api-cluster,ai-cluster -c green,magenta \"npm run start:cluster --workspace @autodev/api\" \"npm run start:cluster --workspace @autodev/ai\"",
     "build": "npm run build --workspace @autodev/web",
     "test": "npm run test --workspaces --if-present",
     "lint": "eslint .",
@@ -26,9 +27,5 @@
     "concurrently": "^9.1.2",
     "eslint": "^9.19.0",
     "prettier": "^3.5.0"
-  },
-  "dependencies": {
-    "framer-motion": "^15.0.2",
-    "react-router-dom": "^7.18.7"
   }
 }
