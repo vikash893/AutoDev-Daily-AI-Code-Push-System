@@ -1,0 +1,15 @@
+{
+  "name": "@autodev/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./task.schema": "./task.schema.js",
+    "./patch.schema": "./patch.schema.js",
+    "./run.schema": "./run.schema.js",
+    "./job.schema": "./job.schema.js"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

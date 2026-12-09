@@ -1,0 +1,30 @@
+{
+  "name": "autodev",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n web,api,ai -c cyan,green,magenta \"npm:dev:web\" \"npm:dev:api\" \"npm:dev:ai\"",
+    "dev:web": "npm run dev --workspace @autodev/web",
+    "dev:api": "npm run dev --workspace @autodev/api",
+    "dev:ai": "npm run dev --workspace @autodev/ai",
+    "dev:worker": "npm run dev --workspace @autodev/worker",
+    "build": "npm run build --workspace @autodev/web",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "eslint": "^9.19.0",
+    "prettier": "^3.5.0"
+  }
+}

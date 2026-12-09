@@ -1,0 +1,17 @@
+{
+  "name": "@autodev/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/runner.js",
+    "start": "node src/runner.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "bullmq": "^5.34.10",
+    "dotenv": "^16.4.7",
+    "dockerode": "^5.0.1",
+    "ioredis": "^5.4.2"
+  }
+}
