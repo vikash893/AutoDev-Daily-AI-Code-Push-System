@@ -6,12 +6,24 @@
   "scripts": {
     "dev": "node --watch src/runner.js",
     "start": "node src/runner.js",
-    "test": "node --test"
+    "start:queue": "node src/queue.js",
+    "start:scheduler": "node src/scheduler.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration"
   },
   "dependencies": {
+    "@octokit/rest": "^22.0.1",
     "bullmq": "^5.34.10",
-    "dotenv": "^16.4.7",
     "dockerode": "^5.0.1",
-    "ioredis": "^5.4.2"
+    "dotenv": "^16.4.7",
+    "execa": "^10.2.1",
+    "ioredis": "^5.4.2",
+    "simple-git": "^4.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
   }
 }
