@@ -6,12 +6,18 @@
   "scripts": {
     "dev": "node --watch src/runner.js",
     "start": "node src/runner.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:integration": "node --test tests/integration/worker-pipeline.test.js"
   },
   "dependencies": {
+    "@autodev/contracts": "1.0.0",
+    "@octokit/rest": "^22.0.1",
     "bullmq": "^5.34.10",
-    "dotenv": "^16.4.7",
     "dockerode": "^5.0.1",
-    "ioredis": "^5.4.2"
+    "dotenv": "^16.4.7",
+    "execa": "^10.2.1",
+    "ioredis": "^5.4.2",
+    "node-cron": "^4.6.0",
+    "simple-git": "^4.3.0"
   }
 }
